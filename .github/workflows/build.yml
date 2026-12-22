@@ -10,13 +10,15 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Check the interface
         shell: bash
         run: for f in ui/*.js; do node --check --input-type=module < "$f"; done; node --check src-tauri/phone/phone.js
       - name: Test the engine
         working-directory: src-tauri
-        run: cargo test --locked --lib --test engine
+        run: |
+          cargo build --locked --examples
+          cargo test --locked --lib --test engine
       - name: Build the app
         working-directory: src-tauri
         run: cargo build --locked --release

@@ -15,6 +15,7 @@ Bug reports, ideas and pull requests are welcome. For something large, open an i
 
 ```sh
 cd src-tauri
+cargo build --examples
 cargo test --lib --test engine
 ```
 
