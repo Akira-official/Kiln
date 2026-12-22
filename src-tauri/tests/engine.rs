@@ -1,0 +1,211 @@
+//! The engine against a stand-in server program: no Java, no internet, no game.
+use kiln_engine::{backup, files, run::{Change, Engine, Phase}, store::{Kind, Server}, tunnel};
+use std::{fs, io::{Read, Write}, net::TcpStream, path::PathBuf, sync::{Arc, Mutex}, thread::sleep, time::{Duration, Instant}};
+
+fn fake() -> PathBuf {
+    // Cargo has moved test programs around between versions, so look upwards for it.
+    let me = std::env::current_exe().unwrap();
+    me.ancestors().map(|p| p.join("examples/fake_server.exe")).find(|p| p.exists()).expect("cargo build --examples first")
+}
+fn engine(tag: &str) -> (Arc<Engine>, Arc<Mutex<Vec<String>>>) {
+    let home = std::env::temp_dir().join(format!("kiln-test-{tag}-{}", std::process::id()));
+    let seen = Arc::new(Mutex::new(vec![]));
+    let s = seen.clone();
+    let mut e = Engine::new(home, Box::new(move |n, _| s.lock().unwrap().push(n.into())));
+    Arc::get_mut(&mut e).unwrap().java_override = Some(fake());
+    (e, seen)
+}
+fn add(e: &Engine, id: &str, motd: &str, port: u16) {
+    let d = e.store.dir(id);
+    fs::create_dir_all(&d).unwrap();
+    fs::write(d.join("server.properties"), format!("server-port={port}\nmotd={motd}\n")).unwrap();
+    // Exactly what Kiln 0.1 wrote, so older servers are known to open.
+    fs::write(d.join("kiln.json"), format!(r#"{{"id":"{id}","name":"{motd}","kind":"vanilla","version":"26.4.1","memoryMb":1024,"port":{port},"java":25,"seed":"","backupHours":6,"backupKeep":2,"earlyBuild":false,"created":1}}"#)).unwrap();
+    // The stand-in runs no Minecraft, so this agrees to nothing.
+    fs::write(d.join("eula.txt"), "eula=true\n").unwrap();
+    let s: Server = e.store.get(id).unwrap();
+    assert!(s.kind == Kind::find("vanilla").unwrap() && s.start.java == 0);
+}
+fn until(what: &str, f: impl Fn() -> bool) {
+    let t = Instant::now();
+    while !f() { assert!(t.elapsed() < Duration::from_secs(15), "timed out: {what}"); sleep(Duration::from_millis(20)); }
+}
+
+#[test]
+fn a_whole_life() {
+    let (e, seen) = engine("life");
+    add(&e, "home-1", "Home", 28565);
+    assert!(backup::create(&e, "home-1", false).is_err(), "no world yet");
+    e.start("home-1").unwrap();
+    assert!(e.start("home-1").is_err(), "cannot start twice");
+    until("running", || e.phase("home-1") == Phase::Running);
+    assert!(e.delete("home-1").is_err(), "cannot delete while on");
+    assert!(e.stats("home-1")["memoryMb"].as_u64().is_some());
+
+    e.send("home-1", "/test Steve joined the game").unwrap();
+    until("join", || e.view(&e.store.get("home-1").unwrap())["players"][0] == "Steve");
+    assert!(e.send("home-1", "a\nstop").is_err());
+
+    // Back up while running, then change the world and bring the old one back.
+    let level = e.store.dir("home-1").join("world/level.dat");
+    let file = backup::create(&e, "home-1", false).unwrap();
+    until("saving on again", || e.log("home-1").iter().any(|l| l.contains("now enabled")));
+    fs::write(&level, "changed").unwrap();
+    assert!(backup::restore(&e, "home-1", &file).is_err(), "not while on");
+    e.stop("home-1").unwrap();
+    until("stopped", || e.phase("home-1") == Phase::Stopped);
+    backup::restore(&e, "home-1", &file).unwrap();
+    assert_eq!(fs::read_to_string(&level).unwrap(), "first");
+    let all = backup::list(&e, "home-1").unwrap();
+    assert!(all.iter().any(|b| b["beforeRestore"] == true), "the replaced world was kept");
+
+    // A damaged backup must leave the current world alone.
+    fs::write(e.store.backups("home-1").join("manual-bad.zip"), "not a zip").unwrap();
+    assert!(backup::restore(&e, "home-1", "manual-bad.zip").is_err());
+    assert_eq!(fs::read_to_string(&level).unwrap(), "first");
+    assert!(backup::restore(&e, "home-1", "../../servers/x.zip").is_err());
+
+    // Only automatic backups are cleaned up, down to the number asked for.
+    for _ in 0..4 { backup::create(&e, "home-1", true).unwrap(); }
+    let all = backup::list(&e, "home-1").unwrap();
+    assert_eq!(all.iter().filter(|b| b["auto"] == true).count(), 2);
+    assert!(all.iter().any(|b| b["file"] == file.as_str()));
+    for n in ["server", "console"] { assert!(seen.lock().unwrap().iter().any(|s| s == n), "{n} event"); }
+    fs::remove_dir_all(&e.store.home).unwrap();
+}
+
+#[test]
+fn trouble_is_reported() {
+    let (e, _) = engine("trouble");
+    add(&e, "bad-1", "crash", 28566);
+    e.start("bad-1").unwrap();
+    until("crashed", || e.phase("bad-1") == Phase::Crashed);
+    assert!(e.log("bad-1").iter().any(|l| l == "boom"), "error output is shown");
+
+    add(&e, "busy-1", "Busy", 28567);
+    let hold = std::net::TcpListener::bind("0.0.0.0:28567").unwrap();
+    assert!(e.start("busy-1").unwrap_err().contains("28567"));
+    drop(hold);
+    e.start("busy-1").unwrap();
+    until("running", || e.phase("busy-1") == Phase::Running);
+    e.kill("busy-1").unwrap();
+    until("killed", || e.phase("busy-1") == Phase::Stopped);
+    e.start("busy-1").unwrap();
+    assert!(e.stop_all(Duration::from_secs(10)), "quit waits for a server that is still starting");
+    fs::remove_dir_all(&e.store.home).unwrap();
+}
+
+#[test]
+fn hosting_controls() {
+    let (e, _) = engine("host");
+    add(&e, "ctl-1", "Controls", 28570);
+    let id = "ctl-1";
+    // Files stay inside the server, and Kiln's own notes are out of reach.
+    files::make(&e, id, "config", true).unwrap();
+    files::write(&e, id, "config/a.yml", "x: 1\n").unwrap();
+    assert_eq!(files::read(&e, id, "config/a.yml").unwrap(), "x: 1\n");
+    files::rename(&e, id, "config/a.yml", "config/A.yml").unwrap();
+    for bad in ["../x", "kiln.json", "KILN.json", "config/../../x", "C:/Windows/win.ini"] { assert!(files::write(&e, id, bad, "x").is_err(), "{bad}") }
+    assert!(files::delete(&e, id, "").is_err(), "never the whole server");
+    assert!(files::list(&e, id, "").unwrap().iter().all(|f| f["name"] != "kiln.json"));
+
+    // Startup options reach the program, and a crash is followed by another try.
+    let change = |v: serde_json::Value| e.change(id, serde_json::from_value::<Change>(v).unwrap());
+    assert!(change(serde_json::json!({ "start": { "java": 8 } })).is_err(), "too old for this version");
+    change(serde_json::json!({ "start": { "javaFlags": "-Dhello=\"two words\"", "serverArgs": "--extra", "preset": "aikar", "afterCrash": true }, "port": 28571 })).unwrap();
+    assert!(fs::read_to_string(e.store.dir(id).join("server.properties")).unwrap().contains("server-port=28571"));
+    e.start(id).unwrap();
+    until("running", || e.phase(id) == Phase::Running);
+    let args = fs::read_to_string(e.store.dir(id).join("args.txt")).unwrap();
+    for a in ["-Dhello=two words", "-XX:+UseG1GC", "nogui\n--extra"] { assert!(args.contains(a), "{a}") }
+    e.send(id, "crash").unwrap();
+    until("crashed", || e.phase(id) == Phase::Crashed);
+    until("back again", || e.phase(id) == Phase::Running);
+    e.restart(id).unwrap();
+    until("restarted", || e.phase(id) == Phase::Running);
+    assert!(e.reinstall(id, "paper", "26.4.1").is_err(), "not while on");
+    assert!(e.stop_all(Duration::from_secs(10)));
+    assert!(e.reinstall(id, "bedrock", "1").is_err(), "worlds do not convert");
+    fs::remove_dir_all(&e.store.home).unwrap();
+}
+
+#[test]
+fn a_link_carries_the_game_and_refuses_strangers() {
+    // Stands in for Minecraft: sends back whatever arrives.
+    let game = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = game.local_addr().unwrap().port();
+    std::thread::spawn(move || for s in game.incoming().flatten() { std::thread::spawn(move || { let mut r = s.try_clone().unwrap(); let _ = std::io::copy(&mut r, &mut &s); }); });
+    let secret = tunnel::new_token();
+    let bridge = tunnel::local_bridge(port, &secret);
+    let j = tunnel::join(&format!("mclink://127.0.0.1:{bridge}/{secret}")).unwrap();
+    let mut s = TcpStream::connect(("127.0.0.1", j.port)).unwrap();
+    let sent: Vec<u8> = (0..3_000_000u32).map(|n| (n * 7 >> 3) as u8).collect();
+    let (mut w, data) = (s.try_clone().unwrap(), sent.clone());
+    let up = std::thread::spawn(move || { w.write_all(&data).unwrap(); });
+    let mut got = vec![0; sent.len()];
+    s.read_exact(&mut got).unwrap();
+    up.join().unwrap();
+    assert!(got == sent, "every byte, in order");
+
+    let e = tunnel::join(&format!("mclink://127.0.0.1:{bridge}/{}", tunnel::new_token())).err().unwrap();
+    assert!(e.contains("no longer valid"), "{e}");
+    let dead = tunnel::local_bridge(1, &secret);
+    let e = tunnel::join(&format!("mclink://127.0.0.1:{dead}/{secret}")).err().unwrap();
+    assert!(e.contains("not running"), "{e}");
+}
+
+#[test]
+fn a_server_that_outlived_kiln_is_found() {
+    let (e, _) = engine("left");
+    add(&e, "left-1", "Left", 28590);
+    let id = "left-1";
+    e.start(id).unwrap();
+    until("running", || e.phase(id) == Phase::Running);
+    // A second engine on the same folder sees what a restarted Kiln would.
+    let next = Engine::new(e.store.home.clone(), Box::new(|_, _| {}));
+    assert_eq!(next.phase(id), Phase::Left);
+    assert!(next.start(id).unwrap_err().contains("still running"));
+    assert!(next.must_be_stopped(id).is_err(), "its world is in use");
+    next.stop(id).unwrap();
+    assert_eq!(next.phase(id), Phase::Stopped);
+    until("noticed", || !e.phase(id).is_up());
+    e.start(id).unwrap();
+    until("running again", || e.phase(id) == Phase::Running);
+    next.kill(id).unwrap();
+    assert_eq!(next.phase(id), Phase::Stopped);
+}
+
+/// Talks to the phone's page the way Cloudflare would, on a fixed port instead of a public link.
+#[test]
+fn a_phone_needs_the_secret_and_can_only_do_so_much() {
+    let (e, _) = engine("phone");
+    add(&e, "ph-1", "Phone", 28595);
+    let port = 28596;
+    e.phone_set(true, "phone.example.com", Some("not-a-real-token".into()), port).unwrap();
+    let secret = kiln_engine::phone::settings(&e).secret;
+    let ask = |method: &str, path: &str, key: &str, body: &str| -> (u16, String) {
+        use std::io::{Read, Write};
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
+        let mut t = vec![];
+        s.read_to_end(&mut t).unwrap();
+        let t = String::from_utf8_lossy(&t).into_owned();
+        (t[9..12].parse().unwrap(), t.split_once("\r\n\r\n").unwrap().1.into())
+    };
+    until("listening", || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+    assert_eq!(ask("GET", "/", "", "").0, 200, "the page itself holds no secrets");
+    for bad in ["", "wrong", &secret[1..]] { assert_eq!(ask("GET", "/api/state", bad, "").0, 401); assert_eq!(ask("POST", "/api/do/ph-1/start", bad, "").0, 401); }
+    assert_eq!(e.phase("ph-1"), Phase::Stopped);
+    let (code, state) = ask("GET", "/api/state", &secret, "");
+    assert!(code == 200 && state.contains("\"Phone\"") && !state.contains(&secret) && !state.contains("tunnel"), "{state}");
+    assert_eq!(ask("POST", "/api/do/ph-1/start", &secret, "").0, 200);
+    until("running", || e.phase("ph-1") == Phase::Running);
+    assert_eq!(ask("POST", "/api/send/ph-1", &secret, "say hi").0, 200);
+    until("log arrives", || ask("GET", "/api/log/ph-1?after=0", &secret, "").1.contains("Done ("));
+    for (m, p) in [("POST", "/api/do/ph-1/delete"), ("POST", "/api/do/../../x/start"), ("POST", "/api/files/ph-1"), ("GET", "/kiln.json"), ("GET", "/art/../kiln.json")] { assert!(ask(m, p, &secret, "").0 >= 400, "{p}"); }
+    e.phone_renew().unwrap();
+    assert_eq!(ask("GET", "/api/state", &secret, "").0, 401, "old phones are locked out");
+    ask("POST", "/api/do/ph-1/stop", &kiln_engine::phone::settings(&e).secret, "");
+    until("stopped", || e.phase("ph-1") == Phase::Stopped);
+    e.phone_set(false, "", Some(String::new()), 0).unwrap();
+}

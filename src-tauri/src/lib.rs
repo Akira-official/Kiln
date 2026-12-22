@@ -1,0 +1,30 @@
+//! Kiln's engine. It knows nothing about windows or buttons: it creates, runs,
+//! backs up and changes servers, and reports what happens through one callback.
+pub mod addons;
+pub mod backup;
+pub mod catalog;
+pub mod crossplay;
+pub mod discord;
+pub mod files;
+pub mod install;
+pub mod launch;
+pub mod leftover;
+pub mod phone;
+pub mod run;
+pub mod sources;
+pub mod store;
+pub mod tasks;
+pub mod tunnel;
+pub mod update;
+
+pub type Res<T> = Result<T, String>;
+
+/// Turns a technical error into "what we were doing: what went wrong".
+pub trait Say<T> {
+    fn say(self, doing: &str) -> Res<T>;
+}
+impl<T, E: std::fmt::Display> Say<T> for Result<T, E> {
+    fn say(self, doing: &str) -> Res<T> {
+        self.map_err(|e| format!("{doing}: {e}"))
+    }
+}

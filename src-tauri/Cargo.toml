@@ -1,0 +1,45 @@
+[package]
+name = "kiln"
+version = "0.2.0"
+edition = "2021"
+description = "Host Minecraft servers on your own PC"
+license = "Apache-2.0"
+repository = "https://github.com/Akira-official/Kiln"
+
+[lib]
+name = "kiln_engine"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kiln"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+ureq = { version = "3", default-features = false, features = ["native-tls", "json", "gzip"] }
+sha1 = "0.10"
+sha2 = "0.10"
+md-5 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+trash = "5"
+rfd = { version = "0.15", default-features = false }
+getrandom = "0.3"
+qrcodegen = "1"
+minisign-verify = "0.2"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "process", "time", "sync", "macros"] }
+tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Console", "Win32_Security", "Win32_Security_Cryptography"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true

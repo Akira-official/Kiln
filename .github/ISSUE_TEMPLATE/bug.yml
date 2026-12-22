@@ -1,0 +1,14 @@
+name: Something is wrong
+description: Tell us what happened
+labels: [bug]
+body:
+  - type: textarea
+    attributes: { label: What happened, description: "What you did, what you expected and what you got instead." }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Server type and version, placeholder: Paper 26.4.1 }
+  - type: input
+    attributes: { label: Kiln version, description: In Kiln settings }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: Console text, description: "Remove join links, phone links, webhooks and addresses first.", render: text }

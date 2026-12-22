@@ -1,0 +1,124 @@
+//! Uses the real download sites. Never agrees to the Minecraft EULA, so no world of Mojang's is ever made.
+//! KINDS=paper,forge cargo test --test internet -- --ignored --nocapture
+use kiln_engine::{addons, install, launch, run::{Engine, Phase}, store::Kind, tunnel};
+use std::{io::Read, process::Stdio, thread::sleep, time::{Duration, Instant}};
+
+fn wait(secs: u64, f: impl Fn() -> bool) -> bool { let t = Instant::now(); while !f() { if t.elapsed().as_secs() > secs { return false } sleep(Duration::from_millis(100)) } true }
+
+#[test]
+#[ignore]
+fn every_kind() {
+    let e = Engine::new(std::env::temp_dir().join("kiln-real"), Box::new(|_, _| {}));
+    let mut bad = vec![];
+    let kinds = std::env::var("KINDS").expect("KINDS");
+    for id in kinds.split(',') {
+        let (id, want) = id.split_once('@').map(|(a, b)| (a, Some(b))).unwrap_or((id, None));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(&e, id, want)));
+        match r { Ok(Ok(l)) => println!("OK   {l}"), Ok(Err(x)) => { println!("FAIL {id}: {x}"); bad.push(id) } Err(_) => bad.push(id) }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+fn one(e: &std::sync::Arc<Engine>, kind: &str, want: Option<&str>) -> Result<String, String> {
+    let k = Kind::find(kind).unwrap();
+    let v = install::versions(k)?;
+    let ver = want.unwrap_or(&v[0]);
+    let t = Instant::now();
+    let made = e.create(serde_json::from_value(serde_json::json!({ "name": format!("Real {kind}"), "kind": kind, "version": ver, "memoryMb": 1024 })).unwrap())?;
+    let id = made["id"].as_str().unwrap();
+    let mut said = format!("{kind} {ver} ({} versions) java {} {} in {:.0}s", v.len(), made["java"], made["build"], t.elapsed().as_secs_f32());
+    if want.is_none() { for a in k.egg().addons.iter().filter(|a| !a.loaders.is_empty()) { said += &format!(", {} {}s", addons::search(e, id, a.what, "")?.as_array().unwrap().len(), a.what); } }
+    let s = e.store.get(id)?;
+    if !k.needs_eula() {
+        e.start(id)?;
+        let up = wait(200, || e.phase(id) != Phase::Starting) && e.phase(id) == Phase::Running;
+        if !up { let l = e.log(id); let _ = e.kill(id); return Err(format!("{said}: not ready: {:#?}", &l[l.len().saturating_sub(14)..])) }
+        let open = if kind == "geyser" { std::net::TcpStream::connect(("127.0.0.1", s.port)).is_ok() } else if k.udp() { std::net::UdpSocket::bind(("0.0.0.0", s.port)).is_err() } else { std::net::TcpStream::connect(("127.0.0.1", s.port)).is_ok() };
+        if !open { let _ = e.kill(id); return Err(format!("{said}: ready, but not on port {}", s.port)) }
+        e.stop(id)?;
+        if !wait(40, || !e.phase(id).is_up()) { let _ = e.kill(id); return Err(format!("{said}: does not stop")) }
+        said += &format!(", ran on port {}, ended {:?}", s.port, e.phase(id));
+    } else if matches!(s.launch, kiln_engine::store::Launch::Program(_)) {
+        if e.start(id).is_ok() { let _ = e.kill(id); return Err("started without the EULA".into()) }
+        said += ", program in place, not run";
+    } else {
+        // The server itself stops and asks for the EULA, which shows that everything before that works.
+        assert!(e.start(id).is_err(), "Kiln asks first");
+        let mut c = launch::command(&e.store.home, &e.store.dir(id), &s, None)?.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|x| x.to_string())?;
+        let (mut o, mut r) = (c.stdout.take().unwrap(), c.stderr.take().unwrap());
+        let side = std::thread::spawn(move || { let mut b = vec![]; let _ = r.read_to_end(&mut b); b });
+        let main = std::thread::spawn(move || { let mut b = vec![]; let _ = o.read_to_end(&mut b); b });
+        let t = Instant::now();
+        while c.try_wait().unwrap().is_none() { if t.elapsed().as_secs() > 420 { let _ = c.kill(); } sleep(Duration::from_millis(200)) }
+        let all = String::from_utf8_lossy(&[main.join().unwrap(), side.join().unwrap()].concat()).into_owned();
+        if !all.to_lowercase().contains("eula") { return Err(format!("{said}: never asked about the EULA: {}", all.lines().rev().take(12).collect::<Vec<_>>().join("\n"))) }
+        said += &format!(", got to the EULA in {:.0}s", t.elapsed().as_secs_f32());
+    }
+    Ok(said)
+}
+
+#[test]
+#[ignore]
+fn a_real_modpack() {
+    let e = Engine::new(std::env::temp_dir().join("kiln-real-pack"), Box::new(|_, _| {}));
+    let hits = install::pack_search("adrenaline").unwrap();
+    let p = &hits[0];
+    let v = install::pack_versions(p["project"].as_str().unwrap()).unwrap();
+    let made = e.create(serde_json::from_value(serde_json::json!({ "name": "Pack", "memoryMb": 1024, "pack": v[0]["id"], "packName": p["title"] })).unwrap()).unwrap();
+    let id = made["id"].as_str().unwrap();
+    println!("{} {} -> {} {} {}, {} mods", p["title"], v[0]["name"], made["kind"], made["version"], made["build"], addons::list(&e, id, "mod").unwrap().len());
+    assert!(!addons::list(&e, id, "mod").unwrap().is_empty());
+}
+
+/// A real Cloudflare quick tunnel, carrying bytes to a small echo program.
+#[test]
+#[ignore]
+fn a_real_tunnel() {
+    let game = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = game.local_addr().unwrap().port();
+    std::thread::spawn(move || for s in game.incoming().flatten() { std::thread::spawn(move || { let mut r = s.try_clone().unwrap(); let _ = std::io::copy(&mut r, &mut &s); }); });
+    let e = Engine::new(std::env::temp_dir().join("kiln-real"), Box::new(|_, _| {}));
+    let t = tunnel::open(&e, "none", port, tunnel::Settings { on: true, secret: tunnel::new_token(), ..Default::default() });
+    let began = Instant::now();
+    assert!(wait(200, || t.view()["state"] == "online"), "{}", t.view());
+    println!("online after {:.0}s", began.elapsed().as_secs_f32());
+    let j = tunnel::join(t.view()["link"].as_str().unwrap()).unwrap();
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", j.port)).unwrap();
+    let data: Vec<u8> = (0..400_000u32).map(|n| (n * 13 >> 2) as u8).collect();
+    let (mut w, d) = (s.try_clone().unwrap(), data.clone());
+    std::thread::spawn(move || std::io::Write::write_all(&mut w, &d).unwrap());
+    let mut got = vec![0; data.len()];
+    s.read_exact(&mut got).unwrap();
+    assert!(got == data);
+    println!("carried {} KB through Cloudflare, {}", data.len() * 2 / 1000, t.view()["bytes"]);
+    let old = t.view()["link"].as_str().unwrap().to_string();
+    t.set_secret(&tunnel::new_token());
+    println!("old link now: {}", tunnel::join(&old).err().unwrap());
+    tunnel::join(t.view()["link"].as_str().unwrap()).unwrap();
+    t.close();
+}
+
+/// A real network server with real Geyser, plus a phone link through the real Cloudflare.
+#[test]
+#[ignore]
+fn bedrock_and_phone_for_real() {
+    let e = Engine::new(std::env::temp_dir().join("kiln-real"), Box::new(|_, _| {}));
+    let made = e.create(serde_json::from_value(serde_json::json!({ "name": "Real crossplay", "kind": "velocity", "version": Kind::find("velocity").map(|k| kiln_engine::install::versions(k).unwrap()[0].clone()).unwrap(), "memoryMb": 1024 })).unwrap()).unwrap();
+    let id = made["id"].as_str().unwrap();
+    kiln_engine::crossplay::set(&e, id, true, &|_, _, _, _| {}).unwrap();
+    let port = e.store.get(id).unwrap().crossplay.port;
+    e.phone_set(true, "", None, 0).unwrap();
+    e.start(id).unwrap();
+    assert!(wait(120, || e.phase(id) == Phase::Running));
+    assert!(wait(60, || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()), "Geyser on {port}: {:#?}", e.log(id));
+    println!("geyser on {port}; {:?}", e.log(id).iter().filter(|l| l.to_lowercase().contains("geyser") || l.to_lowercase().contains("floodgate")).take(8).collect::<Vec<_>>());
+    assert!(wait(90, || kiln_engine::phone::view(&e)["live"]["state"] == "online"));
+    let v = kiln_engine::phone::view(&e);
+    let link = v["live"]["link"].as_str().unwrap().split_once("/#").unwrap().0.to_string();
+    assert!(wait(20, || kiln_engine::sources::page(&format!("{link}/")).is_ok_and(|t| t.contains("Connecting to your PC"))), "page through Cloudflare");
+    assert!(kiln_engine::sources::page(&format!("{link}/api/state")).is_err(), "no secret, no answer");
+    println!("phone page works through Cloudflare");
+    e.stop(id).unwrap();
+    assert!(wait(40, || !e.phase(id).is_up()));
+    e.phone_set(false, "", None, 0).unwrap();
+}

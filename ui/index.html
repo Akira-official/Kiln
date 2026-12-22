@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiln</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header id="bar" data-tauri-drag-region>
+  <img src="art/logo.webp" alt="" width="22" height="22" data-tauri-drag-region><b data-tauri-drag-region>Kiln</b>
+  <span id="machine" data-tauri-drag-region></span>
+  <nav aria-label="Window">
+    <button class="win" id="w-min" aria-label="Minimize"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
+    <button class="win" id="w-max" aria-label="Maximize"><svg viewBox="0 0 10 10"><path d="M1.5 1.5h7v7h-7z"/></svg></button>
+    <button class="win close" id="w-close" aria-label="Close"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button>
+  </nav>
+</header>
+<aside id="rail" aria-label="Kiln"></aside>
+<main id="main" tabindex="-1"></main>
+<div id="toasts" role="status" aria-live="polite"></div>
+<dialog id="ask"></dialog>
+</body>
+</html>

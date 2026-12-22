@@ -1,0 +1,6 @@
+Kiln
+Copyright 2026 Akira-official
+
+Includes work from TunnelCraft (https://github.com/Akira-official/TunnelCraft), Apache License 2.0.
+Fonts are under the SIL Open Font License; see ui/fonts/LICENSES.txt.
+The pictures in ui/art were made for Kiln with dev/art/scenes.py. They contain no Mojang assets.

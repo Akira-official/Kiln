@@ -1,0 +1,27 @@
+//! Stands in for Java in tests: talks like a Minecraft server, runs no game.
+use std::{fs, io::BufRead, net::TcpListener};
+fn main() {
+    let say = |m: &str| println!("[12:00:00] [Server thread/INFO]: {m}");
+    fs::write("args.txt", std::env::args().skip(1).collect::<Vec<_>>().join("\n")).unwrap();
+    let props = fs::read_to_string("server.properties").unwrap_or_default();
+    let port = props.lines().find_map(|l| l.strip_prefix("server-port=")).and_then(|p| p.parse().ok()).unwrap_or(25565u16);
+    if props.contains("motd=crash") { eprintln!("boom"); std::process::exit(1) }
+    say("Starting minecraft server version 26.4.1");
+    let _l = TcpListener::bind(("0.0.0.0", port)).unwrap();
+    fs::create_dir_all("world/region").unwrap();
+    if !std::path::Path::new("world/level.dat").exists() { fs::write("world/level.dat", "first").unwrap() }
+    say("Preparing spawn area: 84%");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    say("Done (0.612s)! For help, type \"help\"");
+    for l in std::io::stdin().lock().lines().map_while(Result::ok) {
+        match l.as_str() {
+            "crash" => std::process::exit(3),
+            "stop" => { say("Stopping the server"); return }
+            "save-all flush" => say("Saved the game"),
+            "save-off" => say("Automatic saving is now disabled"),
+            "save-on" => say("Automatic saving is now enabled"),
+            c if c.starts_with("test ") => say(&c[5..]),
+            c => println!("[12:00:00] [Server thread/INFO]: Unknown or incomplete command, see below for error: {c}"),
+        }
+    }
+}
