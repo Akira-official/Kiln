@@ -491,6 +491,8 @@ fn act(e: &Engine, id: &str, a: &Act) -> Res<Act> {
             let dir = folder(e, &s, what)?;
             for f in off { let _ = addons::toggle(e, id, what, f); }
             for f in names { fs::copy(kept(e, id).join(f), dir.join(f)).say("Could not bring the old file back")?; let _ = fs::remove_file(dir.join(format!("{f}.disabled"))); }
+            // The same change must not be taken back twice.
+            crate::mods::forget(e, id);
             Act::Start
         }
         Act::Java { major } => { let old = s.start.java; start(&|n| n.java = *major)?; Act::Java { major: old } }
@@ -522,7 +524,7 @@ fn swap(e: &Engine, id: &str, what: &str, job: impl Fn(&dyn Fn() -> Vec<Jar>) ->
 }
 
 /// Mods call each other by ids that often differ from their name on Modrinth.
-fn project(id: &str) -> Res<String> {
+pub fn project(id: &str) -> Res<String> {
     let slug = match id { "fabric" | "fabric-api-base" => "fabric-api", "cloth-config2" | "cloth_config" => "cloth-config", "architectury" => "architectury-api", "kotlinforforge" => "kotlin-for-forge", "yet_another_config_lib_v3" | "yet_another_config_lib" => "yacl", "cardinal-components-base" => "cardinal-components-api", "puzzleslib" => "puzzles-lib", "forgeconfigapiport" => "forge-config-api-port", "resourcefullib" => "resourceful-lib", "playeranimator" => "playeranimator", x => x };
     let ways = [slug.to_string(), slug.replace('_', "-")];
     for w in &ways { if let Ok(v) = sources::json(&format!("https://api.modrinth.com/v2/project/{w}"), &[]) { if let Some(i) = v["id"].as_str() { return Ok(i.into()) } } }

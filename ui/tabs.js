@@ -5,6 +5,7 @@ import { cloudBits } from "./cloud.js";
 import { tabConsole } from "./console.js";
 import { packCard } from "./people.js";
 import { face, ago, $, ask, busy, call, choose, copy, fill, flip, h, icon, memorySlider, menu, oops, plural, prompt, sheet, size, toast, undone, when } from "./kit.js";
+import { tabAddons } from "./addons.js";
 import { tabMap } from "./map.js";
 import { linkState, ownAddress } from "./extras.js";
 import { block, follow, picture2, versionPicker } from "./make.js";
@@ -74,43 +75,6 @@ function tabPlayers() {
     lists();
   };
   ui.update(s);
-}
-
-// ---- plugins and mods -----------------------------------------------------------
-
-const picked = {}, asked = {};
-async function tabAddons() {
-  const s = now(), all = kindOf(s).addons, a = all.find((x) => x.what === picked[s.id]) || all[0], what = a.what, args = { id: s.id, what };
-  const mine = h("div", { className: "list" }), found = h("div", { className: "two" });
-  let have = new Set(), turn = 0, wait;
-  const refresh = async () => {
-    const list = await call("addon_list", args).catch((e) => (oops(e), []));
-    if (!still(s.id, "addons")) return;
-    have = new Set(list.map((x) => x.project).filter(Boolean));
-    const drop = async (x) => { const token = await call("addon_remove", { ...args, file: x.file }); later(); refresh(); undone(`${x.title} is in the Recycle Bin.`, async () => { await call("bring_back", { token }); if (still(s.id, "addons")) refresh(); }); };
-    const flick = async (x) => { await call("addon_toggle", { ...args, file: x.file }).then(later, oops); refresh(); };
-    fill(mine, list.length ? list.map((x) => h("div", { className: "item", oncontextmenu: (e) => menu(e, [x.title, [x.on ? "Turn off" : "Turn on", x.on ? "stop" : "play", () => flick(x)], ["Show its folder", "folder", () => call("open_folder", { id: s.id })], null, ["Remove", "bin", () => drop(x), { bad: true }]]) }, picture2(x.icon, x.title), h("div", { className: "grow" }, h("b", { className: "cut" }, x.title), h("p", { className: "cut" }, x.on ? x.file : "Off")),
-      h("input", { type: "checkbox", className: "switch", checked: x.on, "aria-label": `Use ${x.title}`, onchange: () => flick(x) }),
-      h("button", { className: "btn sq bare", "aria-label": `Remove ${x.title}`, title: "Move to the Recycle Bin", onclick: (e) => busy(e.currentTarget, null, () => drop(x)) }, icon("bin")))) : h("p", { className: "blank" }, a.search ? `No ${what}s yet. Add one below and Kiln picks the version that fits. You can also drop files anywhere on this window.` : `No ${what}s yet. Add files you downloaded.`));
-  };
-  const search = async () => {
-    const me = ++turn, q = asked[s.id + what] || "";
-    fill(found, h("p", { className: "soft" }, "Looking on Modrinth…"));
-    try {
-      const hits = await call("addon_search", { ...args, query: q });
-      if (me !== turn) return;
-      fill(found, hits.length ? hits.map((x) => h("div", { className: "item" }, picture2(x.icon, x.title), h("div", { className: "grow" }, h("b", { className: "cut" }, x.title), h("p", {}, x.about)),
-        have.has(x.project) ? h("span", { className: "small soft" }, "Added") : h("button", { className: "btn slim", "aria-label": `Add ${x.title}`, onclick: async (e) => {
-          const b = e.currentTarget, got = await busy(b, "Adding…", () => call("addon_install", { ...args, project: x.project }));
-          if (!got) return;
-          toast(`Added ${got.join(", ")}.`); later(); b.replaceWith(h("span", { className: "small soft" }, "Added")); refresh();
-        } }, "Add"))) : h("p", { className: "soft" }, `Nothing for ${s.game ? "Minecraft " + s.game : kindOf(s).name} matches that. Try fewer words.`));
-    } catch (e) { if (me === turn) fill(found, h("p", { className: "soft" }, String(e))); }
-  };
-  page(all.length > 1 && h("div", { className: "seg", style: { "justify-self": "start" } }, all.map((x) => h("button", { "aria-pressed": String(x === a), onclick: () => { picked[s.id] = x.what; tabAddons(); } }, x.what === "mod" ? "Mods" : "Plugins"))),
-    head(`Your ${what}s`, null, h("button", { className: "btn", onclick: async () => { const files = await call("pick", { what: "addons" }).catch((e) => (oops(e), [])); if (files.length) call("addon_files", { ...args, files }).then(() => { toast("Added."); later(); refresh(); }, oops); } }, icon("plus"), "Add files")), mine,
-    a.search && [head(`Find more ${what}s`, null, h("input", { type: "search", placeholder: "Search by name or idea", "aria-label": `Search ${what}s`, value: asked[s.id + what] || "", style: { "max-width": "300px" }, oninput: (e) => { asked[s.id + what] = e.target.value; clearTimeout(wait); wait = setTimeout(search, 350); } })), found]);
-  await refresh(); if (a.search) search();
 }
 
 // ---- files ---------------------------------------------------------------------

@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use kiln_engine::{
-    addons, backup, bin, catalog::{self, Kind}, files, install,
+    addons, backup, bin, catalog::{self, Kind}, files, install, mods,
     run::{self, Change, Engine, NewServer},
     play, store, tasks, tunnel, update,
     Res, Say,
@@ -227,13 +227,28 @@ fn doctor_undo(e: E, id: String) -> Res<()> { kiln_engine::doctor::undo(&e, &id)
 #[tauri::command]
 fn doctor_dismiss(e: E, id: String) -> Res<()> { kiln_engine::doctor::dismiss(&e, &id) }
 #[tauri::command(async)]
-fn addon_search(e: E, id: String, what: String, query: String) -> Res<Value> { addons::search(&e, &id, &what, &query) }
+fn addon_search(e: E, id: String, what: String, ask: addons::Ask) -> Res<Value> { addons::search(&e, &id, &what, &ask) }
 #[tauri::command(async)]
-fn addon_list(e: E, id: String, what: String) -> Res<Vec<Value>> { addons::list(&e, &id, &what) }
+fn addon_updates(e: E, id: String, what: String, fresh: bool) -> Res<Value> { mods::updates(&e, &id, &what, fresh) }
+#[tauri::command(async)]
+fn addon_update(e: E, id: String, what: String, files: Vec<String>) -> Res<Vec<String>> { mods::update(&e, &id, &what, &files) }
+#[tauri::command(async)]
+fn addon_undo(e: E, id: String) -> Res<Vec<String>> { mods::undo(&e, &id) }
+#[tauri::command(async)]
+fn addon_hold(e: E, id: String, what: String, file: String, on: bool) -> Res<()> { mods::hold(&e, &id, &what, &file, on) }
+#[tauri::command(async)]
+fn addon_off(e: E, id: String, what: String, files: Vec<String>) -> Res<()> { mods::off(&e, &id, &what, &files) }
+#[tauri::command(async)]
+fn addon_detail(e: E, id: String, what: String, project: String) -> Res<Value> { mods::detail(&e, &id, &what, &project) }
+/// The project behind the name another mod calls it by.
+#[tauri::command(async)]
+fn addon_find(name: String) -> Res<String> { kiln_engine::doctor::project(&name) }
+#[tauri::command(async)]
+fn addon_list(e: E, id: String, what: String) -> Res<Value> { mods::view(&e, &id, &what) }
 #[tauri::command(async)]
 fn addon_files(e: E, id: String, what: String, files: Vec<PathBuf>) -> Res<()> { addons::bring_in(&e, &id, &what, &files) }
 #[tauri::command(async)]
-fn addon_install(e: E, id: String, what: String, project: String) -> Res<Vec<String>> { addons::install(&e, &id, &what, &project) }
+fn addon_install(e: E, id: String, what: String, project: String, version: Option<String>) -> Res<Vec<String>> { addons::install_version(&e, &id, &what, &project, version.as_deref().unwrap_or("")) }
 #[tauri::command(async)]
 fn addon_toggle(e: E, id: String, what: String, file: String) -> Res<()> { addons::toggle(&e, &id, &what, &file) }
 #[tauri::command(async)]
@@ -416,6 +431,14 @@ fn open_link(e: E, which: String) -> Res<()> {
     std::process::Command::new("explorer.exe").arg(url).spawn().map(|_| ()).say("Could not open your browser")
 }
 
+/// A link someone put in a description. Only plain web pages, and only in the browser.
+#[tauri::command(async)]
+fn open_web(url: String) -> Res<()> {
+    let ok = url.len() < 2000 && url.strip_prefix("https://").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphanumeric())) && url.bytes().all(|b| b.is_ascii_graphic() && !b"\"'<>\\^`{|}".contains(&b));
+    if !ok { return Err("Kiln only opens plain web addresses.".into()) }
+    std::process::Command::new("explorer.exe").arg(url.replace(',', "%2C")).spawn().map(|_| ()).say("Could not open your browser")
+}
+
 /// Kiln's folder: the usual place, unless that drive is nearly full and another has room.
 fn home() -> PathBuf {
     if let Some(h) = std::env::var_os("KILN_HOME") { return h.into() }
@@ -461,7 +484,7 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .invoke_handler(tauri::generate_handler![map_paint, map_view, map_ask, map_grow, map_halt, map_tile, map_far, map_patch, map_spot, map_rest, map_keep, report_make, report_open, about, look, bell, bell_set, bell_test, clip_link, graph, bring_back, order_set, world_import, drop_look, feed, feed_clear, folk, drive, drive_start, drive_poll, drive_leave, drive_choose, drive_space, drive_all, drive_push, drive_stop, drive_drop, drive_restore, drive_revive, doctor_fix, doctor_undo, doctor_dismiss, kinds, servers, versions, pack_search, pack_versions, create, change, reinstall, delete, agree, start, stop, restart, kill, send, log, stats,
-            props, set_props, addon_search, addon_list, addon_files, addon_install, addon_toggle, addon_remove, backups, backup_now, backup_restore, backup_delete,
+            props, set_props, addon_search, addon_updates, addon_update, addon_undo, addon_hold, addon_off, addon_detail, addon_find, open_web, addon_list, addon_files, addon_install, addon_toggle, addon_remove, backups, backup_now, backup_restore, backup_delete,
             files_list, file_read, file_write, file_make, file_rename, file_delete, file_import, file_extract, player_lists, tunnel_set, tunnel_renew, crossplay_set, discord_set, discord_test, update, update_check, update_get, update_choose, update_install, phone, phone_set, phone_renew, people, person_save, person_renew, person_remove, me_set, me_out, google_start, google_poll, pack_need, pack_save, join_look, join_setup, join_open, join_list, join_close,
             pick, cover_pick, cover, set_at_login, open_folder, open_link])
         .setup(|app| {

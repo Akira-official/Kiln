@@ -27,7 +27,7 @@ fn one(e: &std::sync::Arc<Engine>, kind: &str, want: Option<&str>) -> Result<Str
     let made = e.create(serde_json::from_value(serde_json::json!({ "name": format!("Real {kind}"), "kind": kind, "version": ver, "memoryMb": 1024 })).unwrap())?;
     let id = made["id"].as_str().unwrap();
     let mut said = format!("{kind} {ver} ({} versions) java {} {} in {:.0}s", v.len(), made["java"], made["build"], t.elapsed().as_secs_f32());
-    if want.is_none() { for a in k.egg().addons.iter().filter(|a| !a.loaders.is_empty()) { said += &format!(", {} {}s", addons::search(e, id, a.what, "")?.as_array().unwrap().len(), a.what); } }
+    if want.is_none() { for a in k.egg().addons.iter().filter(|a| !a.loaders.is_empty()) { said += &format!(", {} {}s", addons::search(e, id, a.what, &Default::default())?["hits"].as_array().unwrap().len(), a.what); } }
     let s = e.store.get(id)?;
     if !k.needs_eula() {
         e.start(id)?;
@@ -250,4 +250,52 @@ fn java_is_brought_up_to_date() {
     assert!(sources::javas(&home)[0]["waiting"] == false && !sources::javas(&home)[0]["release"].as_str().unwrap().contains("21.0.1+1"));
     assert!(std::process::Command::new(exe).arg("-version").output().unwrap().status.success());
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Old versions of real mods and plugins, found and updated through Modrinth, then taken back.
+#[test]
+#[ignore]
+fn real_updates() {
+    use kiln_engine::mods;
+    let root = std::env::temp_dir().join("kiln-updates");
+    let _ = std::fs::remove_dir_all(&root);
+    std::thread::scope(|all| for (kind, what, dir, picks) in [("fabric", "mod", "mods", vec!["lithium", "ferrite-core", "fabric-api", "iris"]), ("neoforge", "mod", "mods", vec!["create", "jei"]), ("paper", "plugin", "plugins", vec!["luckperms", "chunky", "viaversion"])] { let root = &root; all.spawn(move || {
+        let id = format!("{kind}-1");
+        let e = Engine::new(root.clone(), Box::new(|_, _| {}));
+        let d = e.store.dir(&id);
+        std::fs::create_dir_all(d.join(dir)).unwrap();
+        std::fs::write(d.join("kiln.json"), format!(r#"{{"id":"{id}","name":"Up","kind":"{kind}","version":"1.21.1","game":"1.21.1","build":"1","memoryMb":1024,"port":28700,"java":21,"created":5}}"#)).unwrap();
+        for p in &picks {
+            let t = Instant::now();
+            let v = mods::detail(&e, &id, what, p).unwrap();
+            let all = v["versions"].as_array().unwrap();
+            println!("{} {} versions, {} pictures, {} ms", v["title"], v["total"], v["pictures"].as_array().unwrap().len(), t.elapsed().as_millis());
+            let old = all.iter().rfind(|x| x["kind"] == "release").unwrap_or(all.last().unwrap());
+            println!("   {:?} -> {:?}", old["number"], addons::install_version(&e, &id, what, p, old["id"].as_str().unwrap()));
+        }
+        let names = || { let mut n: Vec<String> = std::fs::read_dir(d.join(dir)).unwrap().flatten().map(|f| f.file_name().into_string().unwrap()).collect(); n.sort(); n };
+        // As if the user had put them there: no memory of where they came from, and one is off.
+        std::fs::remove_file(d.join("kiln-addons.json")).unwrap();
+        let first = names()[0].clone();
+        addons::toggle(&e, &id, what, &first).unwrap();
+        let before = names();
+        let t = Instant::now();
+        let up = mods::updates(&e, &id, what, false).unwrap();
+        println!("{kind}: checked {} in {} ms", before.len(), t.elapsed().as_millis());
+        for (f, u) in up.as_object().unwrap() { println!("   {f}: {} -> {} ({})", u["from"], u["to"], u["kind"]) }
+        assert!(!up.as_object().unwrap().is_empty());
+        let t = Instant::now(); mods::updates(&e, &id, what, false).unwrap(); assert!(t.elapsed().as_millis() < 500, "remembered");
+        for x in mods::view(&e, &id, what).unwrap()["list"].as_array().unwrap() { println!("   {} {} project={} needed by {} misses {}", x["title"], x["version"], x["project"], x["neededBy"], x["misses"]); assert!(x["project"].is_string()) }
+        let files: Vec<String> = up.as_object().unwrap().keys().cloned().collect();
+        println!("   updated {:?}", mods::update(&e, &id, what, &files).unwrap());
+        assert_eq!(names().iter().filter(|n| n.ends_with(".disabled")).count(), 1, "off stays off");
+        assert!(!names().iter().any(|n| n.ends_with(".part")));
+        println!("   now {:?}\n   still newer: {}", names(), mods::updates(&e, &id, what, true).unwrap());
+        for x in mods::view(&e, &id, what).unwrap()["list"].as_array().unwrap() { println!("   {} {} misses {}", x["title"], x["version"], x["misses"]) }
+        if kind == "neoforge" { assert!(mods::view(&e, &id, what).unwrap()["list"].as_array().unwrap().iter().all(|x| x["misses"].as_array().unwrap().is_empty()), "a library in a box counts") }
+        mods::undo(&e, &id).unwrap();
+        assert_eq!(names(), before);
+    }); });
+    let e = Engine::new(root.clone(), Box::new(|_, _| {}));
+    for sort in ["", "downloads", "newest", "updated", "follows"] { let v = addons::search(&e, "fabric-1", "mod", &addons::Ask { kind: "optimization".into(), sort: sort.into(), from: 24, ..Default::default() }).unwrap(); println!("{sort}: {} of {}", v["hits"][0]["title"], v["total"]); assert_eq!(v["hits"].as_array().unwrap().len(), 24) }
 }

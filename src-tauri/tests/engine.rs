@@ -347,3 +347,67 @@ fn a_join_link_is_also_a_page() {
     e.stop("pg-1").unwrap();
     until("stopped", || e.phase("pg-1") == Phase::Stopped);
 }
+
+/// Replacing mods is all or nothing, and can be taken back later, even after a restart.
+#[test]
+fn mods_swap_and_come_back() {
+    use kiln_engine::mods::{self, Ready};
+    let (e, _) = engine("swap");
+    add(&e, "m-1", "Mods", 28601);
+    let d = e.store.dir("m-1");
+    let j = fs::read_to_string(d.join("kiln.json")).unwrap().replace("\"vanilla\"", "\"fabric\"");
+    fs::write(d.join("kiln.json"), j).unwrap();
+    let e = Engine::new(e.store.home.clone(), Box::new(|_, _| {}));
+    let m = d.join("mods");
+    fs::create_dir_all(&m).unwrap();
+    let jar = |name: &str, id: &str, needs: &str, v: &str| {
+        let mut z = zip::ZipWriter::new(fs::File::create(m.join(name)).unwrap());
+        z.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(format!(r#"{{"id":"{id}","name":"{id} mod","version":"{v}","depends":{{{needs}}}}}"#).as_bytes()).unwrap();
+        z.finish().unwrap();
+    };
+    let names = || { let mut n: Vec<String> = fs::read_dir(&m).unwrap().flatten().map(|f| f.file_name().into_string().unwrap()).collect(); n.sort(); n };
+    jar("lib-1.jar", "lib", "", "1"); jar("big-1.jar", "big", r#""lib":"*","minecraft":"*""#, "1"); jar("off-1.jar.disabled", "off", r#""nowhere":"*""#, "1");
+    let v = mods::view(&e, "m-1", "mod").unwrap();
+    let at = |v: &serde_json::Value, f: &str| v["list"].as_array().unwrap().iter().find(|x| x["file"] == f).unwrap().clone();
+    assert_eq!((at(&v, "lib-1.jar")["neededBy"][0].as_str(), at(&v, "lib-1.jar")["chain"][0]["file"].as_str(), at(&v, "big-1.jar")["title"].as_str()), (Some("big mod"), Some("big-1.jar"), Some("big mod")));
+    assert!(at(&v, "off-1.jar.disabled")["misses"].as_array().unwrap().is_empty() && v["undo"].is_null());
+
+    let before = names();
+    let r = |old: &str, new: &str| Ready { title: new.into(), old: old.into(), new: new.into(), part: m.join(format!("{}.part", new.trim_end_matches(".disabled"))), note: serde_json::json!({ "project": "p", "title": "New" }) };
+    let part = |n: &str| fs::write(m.join(format!("{n}.part")), "new").unwrap();
+    // The second file never arrived: everything is as it was.
+    part("lib-2.jar");
+    assert!(mods::swap(&e, "m-1", "mod", vec![r("lib-1.jar", "lib-2.jar"), r("big-1.jar", "big-2.jar")]).is_err());
+    assert_eq!(names(), before);
+    assert!(mods::undo(&e, "m-1").is_err(), "nothing to take back");
+    // A file somebody else holds open, which is what Windows does to a running server's mods.
+    #[cfg(windows)] {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(m.join("big-1.jar")).unwrap();
+        part("lib-2.jar"); part("big-2.jar");
+        assert!(mods::swap(&e, "m-1", "mod", vec![r("lib-1.jar", "lib-2.jar"), r("big-1.jar", "big-2.jar")]).is_err());
+        drop(held);
+        for p in ["lib-2.jar.part", "big-2.jar.part"] { let _ = fs::remove_file(m.join(p)); }
+        assert_eq!(names(), before);
+    }
+    // One replaced, one replaced under the same name, one that was off, one new.
+    for p in ["lib-2.jar", "big-1.jar", "off-2.jar", "extra.jar"] { part(p) }
+    mods::swap(&e, "m-1", "mod", vec![r("lib-1.jar", "lib-2.jar"), r("big-1.jar", "big-1.jar"), r("off-1.jar.disabled", "off-2.jar.disabled"), r("", "extra.jar")]).unwrap();
+    assert_eq!(names(), ["big-1.jar", "extra.jar", "lib-2.jar", "off-2.jar.disabled"]);
+    assert_eq!(fs::read_to_string(m.join("big-1.jar")).unwrap(), "new");
+    mods::hold(&e, "m-1", "mod", "lib-2.jar", true).unwrap();
+    // Kiln closes and opens again, and one is turned off by hand in between.
+    let e = Engine::new(e.store.home.clone(), Box::new(|_, _| {}));
+    kiln_engine::addons::toggle(&e, "m-1", "mod", "extra.jar").unwrap();
+    assert_eq!(mods::view(&e, "m-1", "mod").unwrap()["undo"]["names"].as_array().unwrap().len(), 4);
+    assert_eq!(mods::undo(&e, "m-1").unwrap().len(), 3);
+    assert_eq!(names(), before);
+    assert_ne!(fs::read_to_string(m.join("lib-1.jar")).unwrap_or_default(), "new");
+    // Several off together, or none.
+    assert!(mods::off(&e, "m-1", "mod", &["big-1.jar".into(), "gone.jar".into()]).is_err());
+    assert_eq!(names(), before);
+    mods::off(&e, "m-1", "mod", &["big-1.jar".into(), "lib-1.jar".into()]).unwrap();
+    assert!(names().iter().all(|n| n.ends_with(".disabled")));
+    let _ = fs::remove_dir_all(&e.store.home);
+}

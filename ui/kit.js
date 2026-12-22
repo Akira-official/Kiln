@@ -75,7 +75,7 @@ export function sheet(title, kids, wide) {
   const d = $("#ask");
   return new Promise((done) => {
     let out;
-    d.style.width = wide ? "min(620px, 92vw)" : "";
+    d.style.width = wide === true ? "min(620px, 92vw)" : wide || "";
     d.onclose = () => done(out);
     fill(d, h("h2", {}, title), kids((v) => { out = v; d.close(); }));
     d.showModal();
