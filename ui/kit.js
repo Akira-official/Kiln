@@ -51,7 +51,9 @@ export function toast(text, bad, act) {
   let timer = setTimeout(bye, bad || act ? 9000 : 4000);
   t.onpointerenter = () => clearTimeout(timer); t.onpointerleave = () => (timer = setTimeout(bye, 2500));
   $("#toasts").append(t);
+  t.bye = bye;
   while ($("#toasts").childElementCount > 4) $("#toasts").firstChild.remove();
+  return bye;
 }
 export const undone = (text, back) => toast(text, false, ["Undo", back]);
 document.addEventListener("keydown", (e) => { if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "z" && lastUndo && !e.target.closest("input, textarea")) { e.preventDefault(); lastUndo(); } });
@@ -121,8 +123,9 @@ export function glide(el, group) {
   if (typeof group === "string") spots[group] = r; else $(".glider", group)?.remove();
   $(":scope > .glider", el)?.remove(); el.prepend(g);
   if (!old || window.look.still() || (old.x === r.x && old.y === r.y) || !old.width) return;
+  if (r.width < g.offsetWidth || !g.offsetWidth) return;
   const inset = r.width - g.offsetWidth, tall = g.offsetHeight > 8;
-  g.animate([{ translate: `${old.x - r.x}px ${old.y - r.y}px`, width: old.width - inset + "px", ...(tall && { height: old.height + "px" }) }, { translate: "0 0", width: r.width - inset + "px", ...(tall && { height: r.height + "px" }) }], { duration: 480, easing: SPRING });
+  g.animate([{ translate: `${old.x - r.x}px ${old.y - r.y}px`, width: Math.max(0, old.width - inset) + "px", ...(tall && { height: old.height + "px" }) }, { translate: "0 0", width: r.width - inset + "px", ...(tall && { height: r.height + "px" }) }], { duration: 480, easing: SPRING });
 }
 /** New content comes in from the side it belongs on. */
 export function enter(el, dx, dy) {

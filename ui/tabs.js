@@ -33,7 +33,7 @@ function linkLine(s) {
   const t = s.tunnel, l = t.live;
   if (!t.on) return [h("span", { className: "small soft" }, "Off. Only your home network can join."), h("button", { className: "btn slim", style: { "justify-self": "start", "margin-top": "4px" }, onclick: () => pickTab("network") }, "Set up")];
   if (!l) return h("span", { className: "small soft" }, "Opens when the server starts.");
-  if (l.state === "online") return h("div", { className: "addr" }, h("span", { className: "cut copyable" }, l.page), copyBtn(l.page, SAID));
+  if (l.state === "online") return h("div", { className: "addr" }, h("span", { className: "cut copyable", title: l.page }, l.page), copyBtn(l.page, SAID));
   return h("span", { className: "small", style: { color: "var(--warn)" } }, linkState(l));
 }
 export const pickTab = (k) => { const i = TABS(now()).findIndex((t) => t[0] === k); $(".tabs").children[i]?.click(); };

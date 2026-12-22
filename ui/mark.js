@@ -6,19 +6,23 @@ const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">"
 const KEEP = { P: "p", H1: "h3", H2: "h3", H3: "h4", H4: "h4", H5: "h4", H6: "h4", UL: "ul", OL: "ol", LI: "li", B: "b", STRONG: "b", I: "i", EM: "i", U: "u", S: "s", DEL: "s", CODE: "code", PRE: "pre", BLOCKQUOTE: "blockquote", BR: "br", HR: "hr", TABLE: "table", THEAD: "thead", TBODY: "tbody", TR: "tr", TH: "th", TD: "td", DETAILS: "details", SUMMARY: "summary", KBD: "code" };
 const DROP = new Set(["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "NOSCRIPT", "TEMPLATE", "FORM", "INPUT", "BUTTON", "TEXTAREA", "SELECT", "SVG", "MATH", "VIDEO", "AUDIO", "TITLE", "HEAD"]);
 
+// People write things like <player> and mean just that. Only real HTML counts as HTML.
+const HTML = new Set("a abbr b big blockquote br center code dd del details div dl dt em embed figure figcaption font form h1 h2 h3 h4 h5 h6 hr i iframe img input ins kbd li mark noscript object ol p picture pre q s script small source span strike strong style sub summary sup svg table tbody td tfoot th thead tr tt u ul video audio button select textarea template title".split(" "));
+const plain = (s) => s.replace(/<(https:\/\/[^\s<>]{3,900})>/g, "$1").replace(/<(?!\/?([a-zA-Z][a-zA-Z0-9]*)(?=[\s/>]))/g, "&lt;").replace(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)(?=[\s/>])/g, (m, _, t) => (HTML.has(t.toLowerCase()) ? m : "&lt;" + m.slice(1)));
+
 function inline(s) {
   return s
-    .replace(/!\[([^\]\n]{0,300})\]\(\s*<?([^\s)>]{1,900})>?(?:\s+"[^"\n]{0,300}")?\s*\)/g, (_, a, u) => `<img alt="${esc(a)}" src="${esc(u)}">`)
-    .replace(/\[((?:[^[\]\n]|<img[^>]{0,1200}>){1,1500})\]\(\s*<?([^\s)>]{1,900})>?(?:\s+"[^"\n]{0,300}")?\s*\)/g, (_, t, u) => `<a href="${esc(u)}">${t}</a>`)
+    .replace(/!\[([^\]]{0,900})\]\(\s*<?([^\s)>]{1,6000})>?(?:\s+(?:"[^"\n]{0,300}"|'[^'\n]{0,300}'))?\s*\)/g, (_, a, u) => `<img alt="${esc(a.replace(/\s+/g, " "))}" src="${esc(u)}">`)
+    .replace(/\[((?:[^[\]]|\[[^[\]\n]{0,200}\]){1,8000})\]\(\s*<?([^\s)>]{1,900})>?(?:\s+(?:"[^"\n]{0,300}"|'[^'\n]{0,300}'))?\s*\)/g, (_, t, u) => `<a href="${esc(u)}">${t}</a>`)
     .replace(/(^|[\s(])(https:\/\/[^\s<>()"']{3,500}[^\s<>()"'.,;:!?])/g, (_, a, u) => `${a}<a href="${esc(u)}">${esc(u)}</a>`)
-    .replace(/\*\*\*([^*\n]{1,600})\*\*\*/g, "<b><i>$1</i></b>").replace(/\*\*([^\n]{1,900}?)\*\*/g, "<b>$1</b>").replace(/(^|\W)__([^_\n]{1,600})__(?=\W|$)/g, "$1<b>$2</b>")
+    .replace(/\*\*\*([^*\n]{1,600})\*\*\*/g, "<b><i>$1</i></b>").replace(/\*\*([^]{1,900}?)\*\*/g, "<b>$1</b>").replace(/(^|\W)__([^_\n]{1,600})__(?=\W|$)/g, "$1<b>$2</b>")
     .replace(/(^|[^*\w])\*([^*\s][^*\n]{0,600})\*/g, "$1<i>$2</i>").replace(/(^|[\s(>])_([^_\s][^_\n]{0,600})_(?=[\s).,!?:;<]|$)/g, "$1<i>$2</i>").replace(/~~([^~\n]{1,600})~~/g, "<s>$1</s>")
     .replace(/\\([\\`*_{}[\]()#+\-.!|~>])/g, "$1");
 }
 function toHtml(text) {
   const code = [], hold = (html) => `\u0001${code.push(html) - 1}\u0002`;
   const lines = text.replace(/[\u0001\u0002]/g, "").replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/^[ \t]*(```+|~~~+)[^\n]*\n([\s\S]*?)(?:\n[ \t]*\1[^\n]*(?=\n|$)|$)/gm, (_, f, c) => "\n" + hold(`<pre>${esc(c)}</pre>`) + "\n").replace(/`([^`\n]{1,600})`/g, (_, c) => hold(`<code>${esc(c)}</code>`)).split("\n");
+    .replace(/^[ \t]*(```+|~~~+)[^\n]*\n([\s\S]*?)(?:\n[ \t]*\1[^\n]*(?=\n|$)|$)/gm, (_, f, c) => "\n" + hold(`<pre>${esc(c)}</pre>`) + "\n").replace(/`([^`\n]{1,600})`/g, (_, c) => hold(`<code>${esc(c)}</code>`)).replace(/[^]+/, plain).split("\n");
   const out = [];
   let para = [];
   const lists = [];   // how deep each open list is, and its tag
@@ -36,9 +40,9 @@ function toHtml(text) {
       const at = m[1].replace(/\t/g, "    ").length, tag = /\d/.test(m[2]) ? "ol" : "ul", top = lists.at(-1);
       if (!top || at > top.at + 1) { lists.push({ at, tag }); out.push(`<${tag}><li>`); }
       else { close(at + 1); if (lists.length) out.push("</li><li>"); else { lists.push({ at, tag }); out.push(`<${tag}><li>`); } }
-      out.push(inline(m[3])); continue;
+      out.push(inline(m[3].replace(/^#{1,6}\s+(.*?)#*$/, "**$1**"))); continue;
     }
-    if (t[0] === ">") { flush(); close(); const q = [t]; while (/^\s*>/.test(lines[i + 1] || "")) q.push(lines[++i].trim()); out.push(`<blockquote>${inline(q.map((x) => x.replace(/^>\s?(\[!\w+\])?/, "")).join("<br>"))}</blockquote>`); continue; }
+    if (t[0] === ">") { flush(); close(); const q = [t]; while (/^\s*>/.test(lines[i + 1] || "")) q.push(lines[++i].trim()); out.push(`<blockquote>${inline(q.map((x) => x.replace(/^>\s?(\[!\w+\])?/, "").replace(/^\s*#{1,6}\s+(.*?)#*$/, "**$1**")).join("<br>"))}</blockquote>`); continue; }
     if (t.includes("|") && /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?$/.test((lines[i + 1] || "").trim())) {
       flush(); close();
       const row = (x, c) => `<tr>${x.trim().replace(/^\||\|$/g, "").split("|").map((v) => `<${c}>${inline(v.trim())}</${c}>`).join("")}</tr>`;

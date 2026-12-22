@@ -1,5 +1,18 @@
 # Changes
 
+## 0.6.0
+
+- Update plugins and mods: Kiln finds newer versions, also for files you added yourself, and updates one or all of them. If anything goes wrong nothing is changed, and Undo brings the old versions back, even after a restart
+- If the server is on, Kiln offers to stop it, update, and start it again
+- Read about a plugin or mod before adding it: pictures, description, links, and every version that fits, so you can pick an older one
+- Browse by type, such as Performance, World or Magic, and sort by popular, newest or recently updated
+- Kiln warns you before you turn off or remove something others need, and offers to turn those off too
+- A plugin or mod that is missing something says so, with a button to find it
+- Keep one on the version it has, and find one in a long list
+- A needed library that was turned off is turned on again when you add something that uses it
+- Easier to read: small text in the light theme, and names on the New server page
+- Tabs in a small window fade at the edge, so you can see there are more
+
 ## 0.5.1
 
 - Fixed the map staying blank for Minecraft 26.4 worlds, which are saved in a new way

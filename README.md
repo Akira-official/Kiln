@@ -48,7 +48,7 @@ Every Java server has a **Map** tab. See the world from above with your players 
 | **Discord posts** | Joins, crashes, online and offline, and the join link, in a channel you choose. |
 | **World map** | Your world from above and in 3D, with players on it and no plugin needed. Grow it as far as you like. |
 | **Crash doctor** | Says why a server crashed in plain words, and fixes common causes with one click. Every fix can be undone, and logs stay on your PC. |
-| **Plugins and mods** | Search Modrinth and install what fits your version. |
+| **Plugins and mods** | Browse Modrinth by type, read about a mod and see its pictures, and install what fits your version. Update one or all of them, with undo. Kiln warns you before you remove something others need. |
 | **Backups and schedules** | Back up, restart or run commands on a timer. Restoring saves the current world first. |
 | **Your look** | Light, dark and black themes, any accent colour, Ctrl+K search, drag and drop, and undo. |
 | **Files and settings** | Edit files in the app, change game rules with plain switches, set memory, Java and start options. |
@@ -58,7 +58,7 @@ Every Java server has a **Map** tab. See the world from above with your players 
 <tr><td width="50%"><img src="docs/images/create.webp" alt="Choosing a server type"><br><b>Everything on one page</b></td><td width="50%"><img src="docs/images/servers.webp" alt="The list of servers"><br><b>All your servers at a glance</b></td></tr>
 <tr><td><img src="docs/images/map.webp" alt="The world map from above, with players"><br><b>Your world from above</b></td><td><img src="docs/images/land.webp" alt="Choosing how much more land to make"><br><b>Make more land with one button</b></td></tr>
 <tr><td><img src="docs/images/doctor.webp" alt="The crash doctor naming a missing mod and offering to install it"><br><b>Crashes explained, and fixed in one click</b></td><td><img src="docs/images/discord.webp" alt="Choosing what Kiln posts to Discord"><br><b>News in your Discord channel</b></td></tr>
-<tr><td><img src="docs/images/network.webp" alt="Network settings"><br><b>Every way in, in one place</b></td><td><img src="docs/images/plugins.webp" alt="Searching for plugins"><br><b>Plugins that fit your version</b></td></tr>
+<tr><td><img src="docs/images/network.webp" alt="Network settings"><br><b>Every way in, in one place</b></td><td><img src="docs/images/plugins.webp" alt="A server's plugins, with two updates ready"><br><b>Plugins and mods, kept up to date</b></td></tr>
 <tr><td><img src="docs/images/cloud.webp" alt="Copies of servers in Google Drive"><br><b>Copies in your own Google Drive</b></td><td><img src="docs/images/light.webp" alt="Kiln in its light theme"><br><b>Light, dark or black</b></td></tr>
 </table>
 

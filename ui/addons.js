@@ -10,7 +10,7 @@ const picked = {}, asked = {};
 const short = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }), day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 const since = (iso) => day.format(new Date(iso));
 const names = (l) => (l.length < 3 ? l.join(" and ") : `${l[0]}, ${l[1]} and ${plural(l.length - 2, "other")}`);
-let step = null;
+let step = null, drop1 = null;   // the message that offers to undo the last update
 const run = (btn, job) => (btn ? busy(btn, null, job) : job().catch(oops));
 listen("mods", (e) => step?.(e.payload));
 
@@ -57,11 +57,11 @@ export async function tabAddons() {
     step = (p) => { if (p.id === s.id && text?.isConnected) text.textContent = p.done < p.of ? `${p.done} of ${p.of}` : "Finishing"; };
     try {
       const got = await run(btn, () => whileOff(s.id, "updates them", () => call("addon_update", { ...args, files })));
-      if (got) { for (const f of files) delete fresh[f]; toast(`Updated ${names(got)}.`, false, ["Undo", back]); }
+      if (got) { for (const f of files) delete fresh[f]; drop1 = toast(`Updated ${names(got)}.`, false, ["Undo", back]); }
     } finally { working = false; step = null; if (words) text.textContent = words; }
     if (here()) await after();
   };
-  const back = async () => { const got = await whileOff(s.id, "brings the old versions back", () => call("addon_undo", { id: s.id })); if (got) toast(`${got.length ? names(got) : "The update"} ${got.length > 1 ? "are" : "is"} back as before.`); if (here()) await after(); };
+  const back = async () => { const got = await whileOff(s.id, "brings the old versions back", () => call("addon_undo", { id: s.id })); if (got) drop1?.(); if (got) toast(`${got.length ? names(got) : "The update"} ${got.length > 1 ? "are" : "is"} back as before.`); if (here()) await after(); };
   const turnOn = async (files, on) => { for (const f of files) await call("addon_toggle", { ...args, file: on ? f + ".disabled" : f }); };
   /** What to do about the ones that need it: "all", "one" or nothing. */
   const others = (x, word) => sheet(`${x.chain.length === 1 ? `${x.chain[0].title} needs` : `${x.chain.length} others need`} ${x.title}`, (end) => [
@@ -95,7 +95,7 @@ export async function tabAddons() {
     const old = has(p.project), job = () => call("addon_install", { ...args, project: p.project, version: version || null });
     const got = await busy(btn, null, () => (old ? whileOff(s.id, "changes the version", job) : job()));
     if (!got) return false;
-    toast(old ? `${p.title} was changed.` : `Added ${names(got)}.`, false, old ? ["Undo", back] : null); if (!old) later();
+    { const t = toast(old ? `${p.title} was changed.` : `Added ${names(got)}.`, false, old ? ["Undo", back] : null); if (old) drop1 = t; } if (!old) later();
     if (here()) await after();
     return true;
   };

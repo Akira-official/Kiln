@@ -42,6 +42,7 @@ Hosts can clear their own details with **Sign out** on the same page.
 
 ## What else goes online
 
+- When you open a server's Plugins or Mods page, Kiln asks Modrinth about newer versions. It sends a fingerprint (SHA-1) of each plugin or mod file, the game version and the kind of server. The files themselves, and anything about you or your world, are not sent.
 - Kiln contacts the makers of Minecraft server software, Modrinth, Java's publisher and GitHub to list and download what you ask for, and to look for updates.
 - If you turn on a join link or phone control, that traffic passes through Cloudflare.
 - If you turn on Discord posts, player names and server events go to the channel you chose.
