@@ -9,12 +9,15 @@ pub mod mat {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tint { No, Grass, Leaf, Water }
 
+use crate::model::Quad;
 /// Low corner and high corner, in sixteenths of a block.
 pub type Cuboid = [u8; 6];
 #[derive(Clone, Debug)]
 pub struct Look { pub name: String, pub rgb: [u8; 3], pub mat: u8, pub tint: Tint, pub glow: u8, pub air: bool, pub wet: bool, /// Fills its whole space and hides what is behind it.
-    pub solid: bool, pub boxes: Vec<Cuboid>, /// The game's own pictures of its six sides, when the game is on this PC.
-    pub skins: [u32; 6] }
+    pub solid: bool, pub boxes: Vec<Cuboid>, /// Its exact sides with the game's own pictures, when the game is on this PC.
+    pub quads: Vec<Quad>, /// The picture of a plant that is a plain cross.
+    pub cross: u32, /// A colour of its own that a grey picture takes on.
+    pub tone: Option<[u8; 3]> }
 impl Look {
     pub fn plant(&self) -> bool { self.mat == mat::PLANT || self.mat == mat::FLOWER }
     /// Only water: nothing else in the same space.
@@ -71,16 +74,18 @@ fn colour(n: &str) -> (u32, u8) {
 }
 
 /// Everything about one state of one block. `has("half", "top")` says whether the state has that value.
-pub fn look(full: &str, has: &dyn Fn(&str, &str) -> bool, num: &dyn Fn(&str) -> Option<u8>) -> Look {
+pub fn look(full: &str, state: &[(&str, &str)]) -> Look {
+    let has = |k: &str, v: &str| state.contains(&(k, v));
+    let num = |k: &str| state.iter().find(|p| p.0 == k).and_then(|p| p.1.parse::<u8>().ok());
     let n = full.rsplit(':').next().unwrap_or(full);
-    let mut l = Look { name: n.into(), rgb: [0; 3], mat: 0, tint: Tint::No, glow: 0, air: false, wet: false, solid: false, boxes: vec![], skins: [0; 6] };
+    let mut l = Look { name: n.into(), rgb: [0; 3], mat: 0, tint: Tint::No, glow: 0, air: false, wet: false, solid: false, boxes: vec![], quads: vec![], cross: 0, tone: None };
     if matches!(n, "air" | "cave_air" | "void_air" | "light" | "barrier" | "structure_void" | "moving_piston") { l.air = !has("waterlogged", "true"); l.wet = !l.air; if l.wet { l.rgb = split(0x3f76c4); l.mat = mat::WATER; l.tint = Tint::Water } return l }
     let (c, m) = colour(n);
     (l.rgb, l.mat) = (split(c), m);
     l.wet = matches!(n, "water" | "bubble_column" | "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass" | "flowing_water") || has("waterlogged", "true");
     if matches!(n, "water" | "bubble_column" | "flowing_water") { l.tint = Tint::Water; return l }
     l.tint = match n {
-        "grass_block" | "short_grass" | "grass" | "tall_grass" | "fern" | "large_fern" | "sugar_cane" | "bush" => Tint::Grass,
+        "grass_block" | "short_grass" | "grass" | "tall_grass" | "fern" | "large_fern" | "sugar_cane" | "bush" | "potted_fern" | "pink_petals" | "wildflowers" => Tint::Grass,
         "vine" | "oak_leaves" | "dark_oak_leaves" | "jungle_leaves" | "acacia_leaves" | "mangrove_leaves" => Tint::Leaf, _ => Tint::No };
     if n == "grass" { l.mat = mat::PLANT; l.rgb = split(0x7fae4c) }
     let snowy = has("snowy", "true");
@@ -127,12 +132,33 @@ pub fn look(full: &str, has: &dyn Fn(&str, &str) -> bool, num: &dyn Fn(&str) -> 
         _ if n.ends_with("torch") => vec![[7, 0, 7, 9, 10, 9]], _ if n.ends_with("lantern") && n != "sea_lantern" && n != "jack_o_lantern" => vec![[5, 0, 5, 11, 9, 11]], "end_rod" | "lightning_rod" | "chain" | "iron_chain" | "bamboo" => vec![[7, 0, 7, 9, 16, 9]],
         _ if n.ends_with("button") || n == "lever" || n == "tripwire_hook" => vec![[6, 0, 6, 10, 2, 10]], "tripwire" | "string" => vec![[0, 1, 7, 16, 2, 9]],
         "farmland" | "dirt_path" | "grass_path" => low(15), "soul_sand" | "mud" => low(14), _ if n.ends_with("_bed") || n == "bed" => low(9), "cake" => vec![[1, 0, 1, 15, 8, 15]], "enchanting_table" => low(12), "stonecutter" | "daylight_detector" => low(8), "repeater" | "comparator" => low(2),
-        "chest" | "trapped_chest" | "ender_chest" => vec![[1, 0, 1, 15, 14, 15]], "cactus" => vec![[1, 0, 1, 15, 16, 15]], _ if n.ends_with("campfire") => low(7), _ if n.ends_with("candle") => vec![[7, 0, 7, 9, 6, 9]], "flower_pot" | "sea_pickle" => vec![[5, 0, 5, 11, 6, 11]], _ if n.starts_with("potted_") => vec![[5, 0, 5, 11, 12, 11]], _ if n.ends_with("skull") || n.ends_with("_head") => vec![[4, 0, 4, 12, 8, 12]],
+        "chest" | "trapped_chest" | "ender_chest" => vec![[1, 0, 1, 15, 14, 15]], "cactus" => vec![[1, 0, 1, 15, 16, 15]], _ if n.ends_with("campfire") => low(7), _ if n.ends_with("candle") => vec![[7, 0, 7, 9, 6, 9]], "heavy_core" => vec![[4, 0, 4, 12, 8, 12]], _ if n.ends_with("golem_statue") => vec![[5, 0, 6, 11, 5, 10], [4, 5, 5, 12, 11, 11], [4, 11, 4, 12, 16, 12]], "flower_pot" | "sea_pickle" => vec![[5, 0, 5, 11, 6, 11]], _ if n.starts_with("potted_") => vec![[5, 0, 5, 11, 12, 11]], _ if n.ends_with("skull") || n.ends_with("_head") => vec![[4, 0, 4, 12, 8, 12]],
         _ if n.ends_with("anvil") => vec![[2, 0, 2, 14, 4, 14], [0, 10, 3, 16, 16, 13], [5, 4, 5, 11, 10, 11]], "hopper" => vec![[0, 10, 0, 16, 16, 16], [4, 4, 4, 12, 10, 12]], "lectern" => vec![[0, 0, 0, 16, 2, 16], [4, 2, 4, 12, 13, 12], [1, 12, 1, 15, 15, 15]], "dragon_egg" => vec![[2, 0, 2, 14, 15, 14]], "pointed_dripstone" => vec![[5, 0, 5, 11, 16, 11]], "chorus_plant" => vec![[3, 0, 3, 13, 16, 13]],
         "nether_portal" => if has("axis", "z") { vec![[6, 0, 0, 10, 16, 16]] } else { vec![[0, 0, 6, 16, 16, 10]] }, "lava" | "flowing_lava" => low(if num("level").unwrap_or(0) == 0 { 14 } else { 11 }), _ => vec![full_block] };
     l.solid = l.boxes == [full_block] && l.mat != mat::GLASS && l.mat != mat::LEAVES && !matches!(n, "slime_block" | "honey_block" | "scaffolding" | "spawner" | "trial_spawner");
-    l.skins = crate::paint::skins(full, l.tint != Tint::No || matches!(n, "spruce_leaves" | "birch_leaves" | "lily_pad"), has, num);
+    dress(&mut l, full, state);
     l
+}
+
+/// Put on the game's own shape and pictures.
+fn dress(l: &mut Look, full: &str, state: &[(&str, &str)]) {
+    let g = crate::paint::paint();
+    // Blocks of mods bring their own pictures, which Kiln does not read: a namesake would be a guess.
+    if g.empty() || full.split_once(':').is_some_and(|(m, _)| m != "minecraft") { return }
+    let n = l.name.as_str();
+    let num = |k: &str| state.iter().find(|p| p.0 == k).and_then(|p| p.1.parse::<u32>().ok()).unwrap_or(0);
+    l.quads = crate::model::quads(g, n, state);
+    if matches!(n, "lava" | "flowing_lava") { let i = g.layer("block/lava_still"); if i > 0 { l.quads = crate::model::block(i, l.boxes[0][4]) } }
+    if l.quads.is_empty() { return }
+    l.cross = crate::model::is_cross(&l.quads).unwrap_or(0);
+    let c = match n {
+        "spruce_leaves" => 0x619961, "birch_leaves" => 0x80a755, "lily_pad" => 0x208030, "leaf_litter" => 0xa07a4a, "attached_melon_stem" | "attached_pumpkin_stem" => 0xe0c71c, "water_cauldron" => 0x3f76e4,
+        "melon_stem" | "pumpkin_stem" => { let a = num("age").min(7); (a * 32) << 16 | (255 - a * 8) << 8 | a * 4 }
+        "redstone_wire" => { let p = num("power").min(15); if p == 0 { 0x4b0000 } else { (p * 10 + 102) << 16 | (p.saturating_sub(9) * 8) << 8 } }
+        _ if n.ends_with("_banner") => DYES.iter().filter(|(d, _)| n.starts_with(d)).max_by_key(|d| d.0.len()).map_or(0xffffff, |d| d.1), _ => 0xffffff };
+    if l.tint == Tint::No && l.quads.iter().any(|q| q.skin & crate::paint::TINTED > 0) { l.tone = Some(split(c)) }
+    // Whether it hides what is behind it is for its pictures to say.
+    l.solid = l.mat != mat::LEAVES && (0..6).all(|d| l.quads.iter().any(|q| q.dir == d && q.full && g.solid(q.skin & 0xfff)));
 }
 
 /// Grass, leaves and water take their colour from the place they grow in.
@@ -160,6 +186,28 @@ pub fn old_name(id: u16, data: u8) -> String {
     };
     format!("minecraft:{s}")
 }
+/// How a numbered block stood: which way it faced, lay or had grown.
+pub fn old_state(id: u16, d: u8) -> Vec<(&'static str, &'static str)> {
+    const N: [&str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"];
+    let round = |k: u8| ["south", "west", "north", "east"][k as usize & 3];
+    let wall = |k: u8| ["north", "north", "north", "south", "west", "east", "north", "north"][k as usize & 7];
+    match id {
+        17 | 162 => vec![("axis", ["y", "x", "z", "y"][(d >> 2) as usize & 3])], 170 | 216 => vec![("axis", if d & 12 == 4 { "x" } else if d & 12 == 8 { "z" } else { "y" })],
+        44 | 126 | 182 | 205 => vec![("type", if d & 8 > 0 { "top" } else { "bottom" })], 43 | 125 | 181 | 204 => vec![("type", "double")],
+        53 | 67 | 108 | 109 | 114 | 128 | 134..=136 | 156 | 163 | 164 | 180 | 203 => vec![("facing", ["east", "west", "south", "north"][d as usize & 3]), ("half", if d & 4 > 0 { "top" } else { "bottom" }), ("shape", "straight")],
+        50 | 75 | 76 => vec![("facing", ["north", "east", "west", "south", "north", "north", "north", "north"][d as usize & 7])],
+        23 | 158 | 29 | 33 | 218..=234 => vec![("facing", ["down", "up", "north", "south", "west", "east", "up", "up"][d as usize & 7])],
+        54 | 61 | 62 | 65 | 68 | 130 | 146 | 177 => vec![("facing", wall(d))], 86 | 91 | 107 | 183..=187 => vec![("facing", round(d)), ("open", if d & 4 > 0 { "true" } else { "false" })],
+        26 => vec![("facing", round(d)), ("part", if d & 8 > 0 { "head" } else { "foot" })], 63 | 176 => vec![("rotation", N[d as usize & 15])],
+        59 | 141 | 142 | 104 | 105 => vec![("age", N[d as usize & 7])], 115 | 207 => vec![("age", N[d as usize & 3])], 60 => vec![("moisture", N[d as usize & 7])], 78 => vec![("layers", N[(d as usize & 7) + 1])], 8..=11 => vec![("level", N[d as usize & 15])], 55 => vec![("power", N[d as usize & 15])],
+        96 | 167 => vec![("facing", ["north", "south", "west", "east"][d as usize & 3]), ("open", if d & 4 > 0 { "true" } else { "false" }), ("half", if d & 8 > 0 { "top" } else { "bottom" })],
+        27 | 28 | 66 | 157 => vec![("shape", ["north_south", "east_west", "ascending_east", "ascending_west", "ascending_north", "ascending_south", "south_east", "south_west", "north_west", "north_east"][(if id == 66 { d } else { d & 7 }) as usize % 10])],
+        64 | 71 | 193..=197 => if d & 8 > 0 { vec![("half", "upper")] } else { vec![("half", "lower"), ("facing", ["east", "south", "west", "north"][d as usize & 3]), ("open", if d & 4 > 0 { "true" } else { "false" })] },
+        106 => vec![("south", if d & 1 > 0 { "true" } else { "false" }), ("west", if d & 2 > 0 { "true" } else { "false" }), ("north", if d & 4 > 0 { "true" } else { "false" }), ("east", if d & 8 > 0 { "true" } else { "false" })],
+        175 => vec![("half", if d & 8 > 0 { "upper" } else { "lower" })], 90 => vec![("axis", if d & 3 == 2 { "z" } else { "x" })],
+        _ => vec![],
+    }
+}
 /// The same, for biomes.
 pub fn old_biome(id: i64) -> &'static str {
     match id { 0 | 24 => "ocean", 2 | 17 | 130 => "desert", 3 | 20 | 34 | 131 | 162 => "windswept_hills", 4 | 18 | 132 => "forest", 5 | 19 | 32 | 33 | 133 | 160 | 161 => "taiga", 6 | 134 => "swamp", 7 => "river", 10 | 11 => "frozen_ocean", 12 | 13 | 26 | 30 | 31 | 140 | 158 => "snowy_plains", 14 | 15 => "mushroom_fields", 21..=23 | 149 | 151 | 168 | 169 => "jungle", 27 | 28 | 155 | 156 => "birch_forest", 29 | 157 => "dark_forest", 35 | 36 | 163 | 164 => "savanna", 37..=39 | 165..=167 => "badlands", 44 | 47 => "warm_ocean", 45 | 48 => "lukewarm_ocean", 46 | 49 => "cold_ocean", _ => "plains" }
@@ -168,7 +216,7 @@ pub fn old_biome(id: i64) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn l(n: &str, p: &[(&str, &str)]) -> Look { look(n, &|k, v| p.contains(&(k, v)), &|k| p.iter().find(|x| x.0 == k).and_then(|x| x.1.parse().ok())) }
+    fn l(n: &str, p: &[(&str, &str)]) -> Look { look(n, p) }
     #[test]
     fn blocks_look_like_themselves() {
         assert!(l("minecraft:stone", &[]).solid && l("minecraft:air", &[]).air && l("minecraft:water", &[("level", "0")]).only_water());

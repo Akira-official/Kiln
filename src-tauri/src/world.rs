@@ -38,7 +38,37 @@ impl<'a> Tag<'a> {
 /// Unpack, but never more than any real file of this kind holds.
 pub fn unpack(b: &[u8], most: u64) -> Option<Vec<u8>> {
     let mut o = Vec::with_capacity(b.len() * 6);
+    if b.starts_with(b"LZ4Block") { return unlz4(b, most as usize) }
     if b.starts_with(&[0x1f, 0x8b]) { flate2::read::GzDecoder::new(b).take(most).read_to_end(&mut o).ok()?; } else if b.first() == Some(&10) { return Some(b.to_vec()) } else { flate2::read::ZlibDecoder::new(b).take(most).read_to_end(&mut o).ok()?; }
+    Some(o)
+}
+
+/// The faster format a server can be told to save in: blocks with a small head each.
+fn unlz4(mut b: &[u8], most: usize) -> Option<Vec<u8>> {
+    let mut o = vec![];
+    while b.len() >= 21 && b.starts_with(b"LZ4Block") {
+        let n = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
+        let (raw, small, large) = (b[8] & 0xf0 == 0x10, n(9), n(13));
+        if large == 0 { break }
+        let d = b.get(21..21usize.checked_add(small)?)?;
+        let end = o.len().checked_add(large)?;
+        if end > most { return None }
+        if raw { o.extend(d) } else {
+            let from = o.len(); let mut i = 0;
+            let more = |i: &mut usize, mut n: usize| -> Option<usize> { if n == 15 { loop { let x = *d.get(*i)? as usize; *i += 1; n += x; if x < 255 { break } } } Some(n) };
+            while i < d.len() {
+                let t = d[i] as usize; i += 1;
+                let n = more(&mut i, t >> 4)?; o.extend(d.get(i..i.checked_add(n)?)?); i += n;
+                if i >= d.len() { break }
+                let back = u16::from_le_bytes(d.get(i..i + 2)?.try_into().ok()?) as usize; i += 2;
+                let n = more(&mut i, t & 15)? + 4;
+                if back == 0 || back > o.len() - from || o.len() + n > end { return None }
+                for _ in 0..n { o.push(o[o.len() - back]) }
+            }
+        }
+        if o.len() != end { return None }
+        b = &b[21 + small..];
+    }
     Some(o)
 }
 
@@ -53,12 +83,17 @@ type HashMap<K, V> = std::collections::HashMap<K, V, Plain>;
 pub struct Plain;
 impl std::hash::BuildHasher for Plain { type Hasher = std::hash::DefaultHasher; fn build_hasher(&self) -> Self::Hasher { std::hash::DefaultHasher::new() } }
 
+/// Things a block remembers that never show.
+const UNSEEN: [&str; 10] = ["distance", "persistent", "instrument", "note", "occupied", "unstable", "triggered", "enabled", "has_record", "disarmed"];
 fn number(name: &str, props: Option<&Tag>) -> u16 {
+    let pairs: Vec<(&str, &str)> = match props { Some(Tag::Map(m)) => m.iter().filter_map(|(k, v)| Some((std::str::from_utf8(k).ok()?, v.text()?))).filter(|(k, _)| !UNSEEN.contains(k)).collect(), _ => vec![] };
+    numbered(name, &pairs)
+}
+fn numbered(name: &str, pairs: &[(&str, &str)]) -> u16 {
     let mut key = name.to_string();
-    let pairs: Vec<(&str, &str)> = match props { Some(Tag::Map(m)) => m.iter().filter_map(|(k, v)| Some((std::str::from_utf8(k).ok()?, v.text()?))).filter(|(k, _)| !matches!(*k, "distance" | "persistent" | "age" | "power" | "instrument" | "note" | "occupied" | "powered" | "shape" | "stage" | "moisture" | "honey_level" | "hinge")).collect(), _ => vec![] };
-    for (k, v) in &pairs { key.push('|'); key.push_str(k); key.push('='); key.push_str(v) }
+    for (k, v) in pairs { key.push('|'); key.push_str(k); key.push('='); key.push_str(v) }
     if let Some(n) = KNOWN.read().unwrap().by_name.get(&key) { return *n }
-    let l = blocks::look(name, &|k, v| pairs.contains(&(k, v)), &|k| pairs.iter().find(|p| p.0 == k).and_then(|p| p.1.parse().ok()));
+    let l = blocks::look(name, pairs);
     let mut k = KNOWN.write().unwrap();
     if let Some(n) = k.by_name.get(&key) { return *n }
     // No world has this many. A damaged one could pretend to.
@@ -104,7 +139,7 @@ impl Chunk {
                 let half = |a: &[u8], i: usize| if i & 1 == 0 { a[i / 2] & 15 } else { a[i / 2] >> 4 };
                 let mut seen: HashMap<u16, u16> = HashMap::with_hasher(Plain);
                 let mut c = Box::new([0u16; 4096]);
-                for i in 0..4096 { let id = b[i] as u16 | add.map_or(0, |a| (half(a, i) as u16) << 8); let v = half(d, i); c[i] = *seen.entry(id << 4 | v as u16).or_insert_with(|| number(&blocks::old_name(id, v), None)) }
+                for i in 0..4096 { let id = b[i] as u16 | add.map_or(0, |a| (half(a, i) as u16) << 8); let v = half(d, i); c[i] = *seen.entry(id << 4 | v as u16).or_insert_with(|| numbered(&blocks::old_name(id, v), &blocks::old_state(id, v))) }
                 sections.push(Section { y, cells: Cells::Many(c) });
             }
             if let Some(b) = s.get("biomes") {

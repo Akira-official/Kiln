@@ -15,6 +15,7 @@ pub mod install;
 pub mod launch;
 pub mod leftover;
 pub mod map;
+pub mod model;
 pub mod paint;
 pub mod people;
 pub mod phone;

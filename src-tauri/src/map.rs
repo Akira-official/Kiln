@@ -37,6 +37,9 @@ fn level(dir: &Path) -> String { prop(dir, "level-name").filter(|l| !l.is_empty(
 /// Minecraft 26.1 moved every world into `dimensions`, and Paper used to keep three folders side by side.
 pub fn dims(dir: &Path) -> Vec<Dim> {
     let lv = level(dir);
+    // Servers for plugins can be told to keep their worlds in a folder of their own.
+    let own = fs::read_to_string(dir.join("bukkit.yml")).ok().and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("world-container:").map(|v| v.trim().trim_matches(['"', '\'']).trim_start_matches("./").to_string()))).filter(|v| !v.is_empty() && !v.contains("..") && !v.contains(':') && !v.starts_with(['/', '\\'])).map(|v| dir.join(v)).filter(|d| d.is_dir());
+    let dir = own.as_deref().unwrap_or(dir);
     let w = dir.join(&lv);
     let mut out: Vec<Dim> = vec![];
     let mut add = |key: &str, name: &str, spots: Vec<PathBuf>| {
@@ -355,7 +358,7 @@ const WIDE: usize = PATCH + PAD * 2;
 /// Which way each side looks, then its two edges, all in the order the page's shader uses.
 const SIDES: [([i32; 3], [i32; 3], [i32; 3]); 6] = [([1, 0, 0], [0, 0, -1], [0, 1, 0]), ([-1, 0, 0], [0, 0, 1], [0, 1, 0]), ([0, 1, 0], [1, 0, 0], [0, 0, -1]), ([0, -1, 0], [1, 0, 0], [0, 0, 1]), ([0, 0, 1], [1, 0, 0], [0, 1, 0]), ([0, 0, -1], [-1, 0, 0], [0, 1, 0])];
 
-/// The visible sides of a 32 by 32 patch, 12 bytes each. Only what daylight can reach is drawn, which leaves out
+/// The visible sides of a 32 by 32 patch, 16 bytes each, or 32 for slanted ones. Only what daylight can reach is drawn, which leaves out
 /// the caves under everyone's feet and keeps the rest true to the block.
 pub fn patch(e: &Engine, id: &str, key: &str, px: i32, pz: i32) -> Res<Vec<u8>> {
     if px.abs() > 1_000_000 || pz.abs() > 1_000_000 { return Err("Too far away.".into()) }
@@ -363,7 +366,7 @@ pub fn patch(e: &Engine, id: &str, key: &str, px: i32, pz: i32) -> Res<Vec<u8>> 
     quietly();
     let mut open = None;
     let chunks: Vec<Option<Arc<Chunk>>> = (0..16).map(|i| chunk(e, &d, &mut open, px * 2 - 1 + i % 4, pz * 2 - 1 + i / 4)).collect();
-    if [5, 6, 9, 10].iter().all(|i| chunks[*i].is_none()) { return Ok(vec![0; 12]) }
+    if [5, 6, 9, 10].iter().all(|i| chunks[*i].is_none()) { return Ok(vec![0; 16]) }
     let known = KNOWN.read().unwrap();
     let looks = &known.looks;
     // Find how high and how low this patch goes.
@@ -383,7 +386,7 @@ pub fn patch(e: &Engine, id: &str, key: &str, px: i32, pz: i32) -> Res<Vec<u8>> 
             }
         }
     } }
-    if hi == i32::MIN { return Ok(vec![0; 12]) }
+    if hi == i32::MIN { return Ok(vec![0; 16]) }
     let lo = lo.min(hi) - 17;
     let hi = hi + 2;
     // Heights are kept in 14 bits. Very few worlds are this tall.
@@ -430,6 +433,7 @@ pub fn patch(e: &Engine, id: &str, key: &str, px: i32, pz: i32) -> Res<Vec<u8>> 
         o.extend([rgb[0], rgb[1], rgb[2], ao]);
         o.extend(skin.to_le_bytes());
     };
+    let mut slanted: Vec<u8> = vec![];
     // Whole block sides of one look are joined into larger ones afterwards.
     let mut flat: [Vec<u16>; 6] = std::array::from_fn(|_| vec![0u16; tall * PATCH * PATCH]);
     let mut kinds: Vec<(u8, u8, u8, [u8; 3], u32)> = vec![(0, 0, 0, [0; 3], 0)];
@@ -451,8 +455,46 @@ pub fn patch(e: &Engine, id: &str, key: &str, px: i32, pz: i32) -> Res<Vec<u8>> 
                 let (p, w, h) = side(base, [0, 0, 0, 16, top, 16], k); put(1, p, w, h, k as u32, mat::WATER, lamp[*n], sky[*n], t[2], 0, 0) }
         }
         if l.boxes.is_empty() { continue }
-        let rgb = match l.tint { Tint::Grass => t[0].map(|c| (c as u32 * 66 / 100) as u8), Tint::Leaf => t[1].map(|c| (c as u32 * 82 / 100) as u8), _ => l.rgb };
-        if l.plant() { if sky[at].max(lamp[at]) == 0 { continue } let h = if l.skins[4] > 0 { 16 } else { l.boxes[0][4] as i32 }; for (dir, p) in [(6, [0, 0, 0]), (7, [16, 0, 0]), (8, [16, 0, 16]), (9, [0, 0, 16])] { put(2, [base[0] + p[0], base[1], base[2] + p[2]], 16, h, dir, l.mat, lamp[at].max(l.glow), sky[at], rgb, 0, l.skins[4]) } continue }
+        let rgb = match l.tint { Tint::Grass => t[0].map(|c| (c as u32 * 66 / 100) as u8), Tint::Leaf => t[1].map(|c| (c as u32 * 82 / 100) as u8), _ => match l.tone { Some(c) => c.map(|c| (c as u32 * if l.mat == mat::LEAVES { 82 } else { 66 } / 100) as u8), None => l.rgb } };
+        // How dark each corner of a side is, from the blocks that crowd it.
+        let corner = |k: usize| -> u8 {
+            let (nrm, u, v) = SIDES[k];
+            let hit = |a: i32, b: i32| { let d: [i32; 3] = std::array::from_fn(|i| nrm[i] + u[i] * a + v[i] * b); let q = at as i64 + d[0] as i64 + d[1] as i64 * size as i64 + d[2] as i64 * WIDE as i64; let c = cells[q as usize]; c != VOID && (info[c as usize].0 || looks[c as usize].mat == mat::LEAVES) };
+            let mut ao = 0;
+            for (i, (a, b)) in [(-1, -1), (1, -1), (-1, 1), (1, 1)].into_iter().enumerate() { let (s, t) = (hit(a, 0), hit(0, b)); ao |= (if s && t { 3 } else { s as u8 + t as u8 + hit(a, b) as u8 }) << (i * 2) }
+            ao
+        };
+        if l.cross > 0 || (l.plant() && l.quads.is_empty()) { if sky[at].max(lamp[at]) == 0 { continue } let h = if l.cross > 0 { 16 } else { l.boxes[0][4] as i32 }; for (dir, p) in [(6, [0, 0, 0]), (7, [16, 0, 0]), (8, [16, 0, 16]), (9, [0, 0, 16])] { put(2, [base[0] + p[0], base[1], base[2] + p[2]], 16, h, dir, l.mat, lamp[at].max(l.glow), sky[at], rgb, 0, l.cross) } continue }
+        // The exact sides of the block, with the game's own pictures on them.
+        if !l.quads.is_empty() {
+            for q in &l.quads {
+                let k = q.dir as usize;
+                let (nc, n) = if q.edge { (cells[near[k]], near[k]) } else { (c, at) };
+                if q.edge && nc != VOID && (solid(nc) || (q.full && nc == c && l.quads.iter().any(|o| o.full && o.dir == q.dir ^ 1)) || (l.mat == mat::LEAVES && looks[nc as usize].mat == mat::LEAVES)) { continue }
+                let cut = q.edge && k != 3 && k != 2 && nc == VOID;
+                if !cut && sky[n].max(lamp[n]) == 0 { continue }
+                let clear = q.clear || l.mat == mat::GLASS;
+                let m = if clear { mat::GLASS } else if l.mat == mat::TURF && k == 2 { mat::ROUGH } else { l.mat };
+                let col = if l.mat == mat::TURF && k == 3 { [134, 96, 67] } else { rgb };
+                let (glow, day) = (lamp[n].max(l.glow), if cut { 11 } else { sky[n] });
+                if !q.small {
+                    let p: [i32; 3] = std::array::from_fn(|i| (base[i] as f32 + q.p[i]).round().max(0.) as i32);
+                    let o = &mut slanted;
+                    o.extend((p[0] as u32 | (p[2] as u32) << 10 | (q.shown[0] as u32) << 20 | (q.shown[1] as u32) << 26).to_le_bytes());
+                    o.extend((p[1] as u32 | (q.dir.min(5) as u32) << 14 | (m as u32) << 18 | (glow as u32) << 22 | (day as u32) << 26).to_le_bytes());
+                    o.extend([col[0], col[1], col[2], 0]); o.extend(q.skin.to_le_bytes());
+                    for v in q.u.iter().chain(&q.v) { o.extend(((v * 256.) as i16).to_le_bytes()) }
+                    o.extend((0..3).fold(0u32, |w, i| w | (((base[i] as f32 + q.p[i] - p[i] as f32) * 32.).round().clamp(-511., 511.) as i32 as u32 & 1023) << (i * 10)).to_le_bytes());
+                    continue;
+                }
+                let mut ao = 0;
+                if q.full { ao = corner(k) }
+                if q.full && ao == 0 && !clear && kinds.len() < 65000 { let key = (m, glow, day, col, q.skin); flat[k][(y * PATCH + z) * PATCH + x] = *known.entry(key).or_insert_with(|| { kinds.push(key); kinds.len() as u16 - 1 }); continue }
+                let (w, h) = ((q.u[0] + q.u[1] + q.u[2]).abs().round() as i32, (q.v[0] + q.v[1] + q.v[2]).abs().round() as i32);
+                put(clear as usize, std::array::from_fn(|i| base[i] + q.p[i].round() as i32), w, h, k as u32, m, glow, day, col, ao, q.skin);
+            }
+            continue;
+        }
         let whole = l.boxes.len() == 1 && l.boxes[0] == [0, 0, 0, 16, 16, 16];
         for b in &l.boxes { for k in 0..6 {
             // A side in the middle of the block looks at its own cell, one at the edge at its neighbour.
@@ -462,19 +504,14 @@ pub fn patch(e: &Engine, id: &str, key: &str, px: i32, pz: i32) -> Res<Vec<u8>> 
             // Where the world ends, its cut edge is shown, or you would look in under the ground.
             let cut = edge && k != 3 && k != 2 && nc == VOID;
             if !cut && sky[n].max(lamp[n]) == 0 && !(k == 2 && !edge) { continue }
-            let mut ao = 0;
-            if whole {
-                let (nrm, u, v) = SIDES[k];
-                let hit = |a: i32, b: i32| { let d: [i32; 3] = std::array::from_fn(|i| nrm[i] + u[i] * a + v[i] * b); let q = at as i64 + d[0] as i64 + d[1] as i64 * size as i64 + d[2] as i64 * WIDE as i64; let c = cells[q as usize]; c != VOID && (info[c as usize].0 || looks[c as usize].mat == mat::LEAVES) };
-                for (i, (a, b)) in [(-1, -1), (1, -1), (-1, 1), (1, 1)].into_iter().enumerate() { let (s, t) = (hit(a, 0), hit(0, b)); ao |= (if s && t { 3 } else { s as u8 + t as u8 + hit(a, b) as u8 }) << (i * 2) }
-            }
+            let ao = if whole { corner(k) } else { 0 };
             let (p, w, h) = side(base, *b, k);
             // Only the sides of grass blocks need the brown part, and only the top is purely green.
             let m = if l.mat == mat::TURF && k == 2 { mat::ROUGH } else { l.mat };
             let c = if l.mat == mat::TURF && k == 3 { [134, 96, 67] } else { rgb };
             let glow = lamp[n].max(l.glow); let day = if cut { 11 } else { sky[n] };
-            if whole && ao == 0 && m != mat::GLASS && kinds.len() < 65000 { let key = (m, glow, day, c, l.skins[k]); flat[k][(y * PATCH + z) * PATCH + x] = *known.entry(key).or_insert_with(|| { kinds.push(key); kinds.len() as u16 - 1 }); continue }
-            put((m == mat::GLASS) as usize, p, w, h, k as u32, m, glow, day, c, ao, l.skins[k]);
+            if whole && ao == 0 && m != mat::GLASS && kinds.len() < 65000 { let key = (m, glow, day, c, 0); flat[k][(y * PATCH + z) * PATCH + x] = *known.entry(key).or_insert_with(|| { kinds.push(key); kinds.len() as u16 - 1 }); continue }
+            put((m == mat::GLASS) as usize, p, w, h, k as u32, m, glow, day, c, ao, 0);
         } }
     } } }
     const P: usize = PATCH;
@@ -495,9 +532,9 @@ pub fn patch(e: &Engine, id: &str, key: &str, px: i32, pz: i32) -> Res<Vec<u8>> 
         } } }
     }
     let more = std::mem::take(&mut out[2]); out[0].extend(more);
-    let mut o = Vec::with_capacity(12 + out[0].len() + out[1].len());
-    for v in [(out[0].len() / 16) as i32, (out[1].len() / 16) as i32, lo] { o.extend(v.to_le_bytes()) }
-    o.extend(&out[0]); o.extend(&out[1]);
+    let mut o = Vec::with_capacity(16 + out[0].len() + out[1].len() + slanted.len());
+    for v in [(out[0].len() / 16) as i32, (out[1].len() / 16) as i32, lo, (slanted.len() / 32) as i32] { o.extend(v.to_le_bytes()) }
+    o.extend(&out[0]); o.extend(&out[1]); o.extend(&slanted);
     Ok(o)
 }
 /// Where a side of a box starts, and how wide and high it is, in sixteenths.

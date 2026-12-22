@@ -105,18 +105,18 @@ fn shapes_hold_what_can_be_seen() {
     let p = map::patch(&e, "s-1", OVER, 0, 0).unwrap();
     let n = |i: usize| i32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap());
     let (solid, clear) = (n(0) as usize, n(1) as usize);
-    assert_eq!(p.len(), 12 + (solid + clear) * 16);
+    assert_eq!(p.len(), 16 + (solid + clear) * 16);
     assert!(clear > 0, "the pond is see-through");
     // Flat ground is a few large pieces, not a thousand small ones.
     let flat = map::patch(&e, "s-1", OVER, 2, 2).unwrap();
     let few = i32::from_le_bytes(flat[..4].try_into().unwrap());
     assert!(few > 3 && few < 256, "{few} sides");
-    let word = |i: usize, k: usize| u32::from_le_bytes(p[12 + i * 16 + k * 4..][..4].try_into().unwrap());
+    let word = |i: usize, k: usize| u32::from_le_bytes(p[16 + i * 16 + k * 4..][..4].try_into().unwrap());
     let area: u32 = (0..solid).filter(|i| word(*i, 1) >> 14 & 15 == 12).map(|i| (word(i, 0) >> 20 & 63) * (word(i, 0) >> 26)).sum();
     assert!(area > 300 && area <= 1024, "tops cover the grass: {area}");
     // The lantern lights the grass around it.
     assert!((0..solid).any(|i| word(i, 1) >> 22 & 15 > 10));
-    assert_eq!(map::patch(&e, "s-1", OVER, 9, 9).unwrap(), [0u8; 12][..].to_vec());
+    assert_eq!(map::patch(&e, "s-1", OVER, 9, 9).unwrap(), [0u8; 16][..].to_vec());
     let _ = fs::remove_dir_all(home("shape"));
 }
 
@@ -159,4 +159,90 @@ fn a_world_has_a_clean_edge() {
     // Looking at the cut from the west and the north, there is stone and not a hole.
     for side in [11, 15] { assert!((0..solid).any(|i| word(i) >> 14 & 15 == side && word(i) >> 18 & 15 != 4), "side {side}") }
     let _ = fs::remove_dir_all(home("edge"));
+}
+
+/// The same land the way each age of Minecraft saves it: numbers up to 1.12, tightly packed names up to 1.15, loose ones up to 1.17.
+fn aged(age: u8) -> Vec<u8> {
+    let names = ["air", "stone", "grass_block", "lantern", "water"];
+    let at = |i: usize, s: usize| -> usize { let (x, y) = (i & 15, s * 16 + (i >> 8)); match y { 0..=14 => 1, 15 if x >= 8 => 4, 15 => 2, _ => 0 } };
+    let mut o = vec![];
+    tag(&mut o, 10, ""); tag(&mut o, 10, "Level"); tag(&mut o, 8, "Status"); text(&mut o, if age == 12 { "postprocessed" } else { "full" });
+    tag(&mut o, 9, "Sections"); o.push(10); o.extend(2i32.to_be_bytes());
+    for s in 0..2usize {
+        tag(&mut o, 1, "Y"); o.push(s as u8);
+        if age == 12 {
+            tag(&mut o, 7, "Blocks"); o.extend(4096i32.to_be_bytes()); o.extend((0..4096).map(|i| [0u8, 1, 2, 0, 9][at(i, s)]));
+            tag(&mut o, 7, "Data"); o.extend(2048i32.to_be_bytes()); o.extend([0u8; 2048]);
+        } else {
+            // Seventeen names or more take five bits, which is where the two ways of packing differ.
+            tag(&mut o, 9, "Palette"); o.push(10); o.extend(20i32.to_be_bytes());
+            for i in 0..20 { tag(&mut o, 8, "Name"); text(&mut o, &format!("minecraft:{}", names.get(i).unwrap_or(&"stone"))); o.push(0) }
+            let mut w = vec![0u64; if age < 16 { 320 } else { 342 }];
+            for i in 0..4096 { let v = at(i, s) as u64; if age < 16 { let b = i * 5; w[b / 64] |= v << (b % 64); if b % 64 > 59 { w[b / 64 + 1] |= v >> (64 - b % 64) } } else { w[i / 12] |= v << (i % 12 * 5) } }
+            tag(&mut o, 12, "BlockStates"); o.extend((w.len() as i32).to_be_bytes()); for w in w { o.extend(w.to_be_bytes()) }
+        }
+        o.push(0);
+    }
+    o.extend([0, 0]); o
+}
+/// One chunk in a region file, saved in one of Minecraft's four ways.
+fn saved(dir: &Path, raw: &[u8], how: u8) {
+    use std::io::Write;
+    let b = match how {
+        1 => { let mut z = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast()); z.write_all(raw).unwrap(); z.finish().unwrap() }
+        2 => { let mut z = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::fast()); z.write_all(raw).unwrap(); z.finish().unwrap() }
+        // Everything at first as it is, then runs of one byte the short way.
+        4 => { let mut o = vec![]; let (a, b) = raw.split_at(100);
+            let mut head = |kind: u8, d: &[u8], n: usize| { o.extend(b"LZ4Block"); o.push(kind); o.extend((d.len() as u32).to_le_bytes()); o.extend((n as u32).to_le_bytes()); o.extend([0; 4]); o.extend(d) };
+            head(0x15, a, a.len());
+            let long = |o: &mut Vec<u8>, mut n: usize| { if n >= 15 { n -= 15; while n >= 255 { o.push(255); n -= 255 } o.push(n as u8) } };
+            let (mut d, mut lit, mut i) = (vec![], 0, 0);
+            while i < b.len() { let run = b[i..].iter().take_while(|x| **x == b[i]).count(); if run > 5 { let n = i + 1 - lit; d.push((n.min(15) << 4 | (run - 5).min(15)) as u8); long(&mut d, n); d.extend(&b[lit..=i]); d.extend([1, 0]); long(&mut d, run - 5); i += run; lit = i } else { i += run } }
+            let n = b.len() - lit; d.push((n.min(15) << 4) as u8); long(&mut d, n); d.extend(&b[lit..]);
+            head(0x25, &d, b.len()); head(0x15, &[], 0); o }
+        _ => raw.to_vec(),
+    };
+    let mut f = vec![0u8; 8192];
+    let n = (b.len() + 5).div_ceil(4096);
+    f[..4].copy_from_slice(&(2u32 << 8 | n as u32).to_be_bytes()); f[4096..4100].copy_from_slice(&7u32.to_be_bytes());
+    f.extend((b.len() as u32 + 1).to_be_bytes()); f.push(how); f.extend(b); f.resize(8192 + n * 4096, 0);
+    fs::create_dir_all(dir).unwrap(); fs::write(dir.join("r.0.0.mca"), f).unwrap();
+}
+
+#[test]
+fn every_age_and_way_of_saving_looks_the_same() {
+    let e = engine("ages");
+    let mut first: Option<Vec<u8>> = None;
+    for (i, (raw, how)) in [(chunk(false), 3), (chunk(false), 2), (chunk(false), 1), (chunk(false), 4), (aged(12), 2), (aged(14), 2), (aged(16), 2), (aged(16), 4)].into_iter().enumerate() {
+        let id = format!("age-{i}"); let d = add(&e, &id, 28710 + i as u16);
+        saved(&d.join("world/region"), &raw, how);
+        let t = map::tile(&e, &id, OVER, 0, 0, 1).unwrap();
+        assert!(t[(5 * 512 + 5) * 4 + 3] == 255, "case {i} is drawn");
+        let p = map::patch(&e, &id, OVER, 0, 0).unwrap();
+        assert!(p.len() > 16, "case {i} has shapes");
+        match &first { None => first = Some(t), Some(f) => assert!(*f == t, "case {i} looks like the first") }
+    }
+    // A damaged one of the newest kind stays empty.
+    let d = add(&e, "bad-1", 28729); saved(&d.join("world/region"), b"LZ4Block\x25\xff\xff\xff\x7f\xff\xff\xff\x7f0000junk", 3);
+    assert!(map::tile(&e, "bad-1", OVER, 0, 0, 1).map_or(true, |t| t.iter().all(|b| *b == 0)));
+    let _ = fs::remove_dir_all(home("ages"));
+}
+
+#[test]
+fn every_kind_of_java_server_shows_its_worlds() {
+    let e = engine("kinds");
+    let kinds: Vec<_> = kiln_engine::catalog::EGGS.iter().filter(|k| k.family == kiln_engine::catalog::Family::Java).collect();
+    assert!(kinds.len() > 12);
+    for (i, k) in kinds.iter().enumerate() { for (j, [over, nether, end]) in [
+        ["world/region", "world/DIM-1/region", "world/DIM1/region"], ["world/region", "world_nether/DIM-1/region", "world_the_end/DIM1/region"],
+        ["world/dimensions/minecraft/overworld/region", "world/dimensions/minecraft/the_nether/region", "world/dimensions/minecraft/the_end/region"], ["worlds/world/region", "worlds/world_nether/DIM-1/region", "worlds/world_the_end/DIM1/region"]].into_iter().enumerate() {
+        let id = format!("k{i}-{j}"); let d = add(&e, &id, 28730);
+        let f = d.join("kiln.json"); fs::write(&f, fs::read_to_string(&f).unwrap().replace("\"kind\":\"vanilla\"", &format!("\"kind\":\"{}\"", k.id))).unwrap();
+        if j == 3 { fs::write(d.join("bukkit.yml"), "settings:\n  world-container: worlds\n").unwrap() }
+        for p in [over, nether, end] { saved(&d.join(p), &chunk(false), 2) }
+        let v = map::view(&e, &id).unwrap();
+        assert_eq!(v["worlds"].as_array().unwrap().iter().map(|w| w["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Overworld", "Nether", "End"], "{} {j}", k.id);
+        for w in ["overworld", "the_nether", "the_end"] { assert!(map::patch(&e, &id, &format!("minecraft:{w}"), 0, 0).unwrap().len() > 16, "{} {w}", k.id) }
+    } }
+    let _ = fs::remove_dir_all(home("kinds"));
 }

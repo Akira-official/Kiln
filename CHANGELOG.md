@@ -1,5 +1,13 @@
 # Changes
 
+## 0.5.1
+
+- The 3D map now follows Minecraft's own block recipes, so stairs, fences, doors, rails, crops, chests, beds, signs, banners and heads have their proper shape, picture and direction
+- Fences, torches and crops cast shadows, and far-away land matches the colours close up
+- Worlds from every age of Minecraft look the same on the map, including 1.12 and older and worlds saved in the LZ4 format
+- Finds worlds kept in a separate folder set in bukkit.yml
+- Uses the most complete Minecraft on your PC for its textures, not just the newest file
+
 ## 0.5.0
 
 - World map: every Java server's world from above, with players, last-seen places, spawn and your own marks. No plugin needed, and it works with the server off

@@ -1,5 +1,5 @@
-// The world in 3D, drawn straight on the graphics card. Every side of a block is 12 bytes from Kiln's core;
-// surfaces, light and shadows are worked out here, so there are no picture files to load.
+// The world in 3D, drawn straight on the graphics card. Every side of a block is 16 bytes from Kiln's core, or 32 when it is slanted;
+// surfaces, light and shadows are worked out here.
 const SHARED = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2DShadow;
 uniform vec3 uSun, uSunCol, uAmb, uZenith, uHorizon, uGround; uniform float uNight; uniform int uMood;
@@ -25,7 +25,11 @@ void main() {
   o = vec4(show(c), 1.);
 }`;
 const BLOCK_V = SHARED + `
-layout(location = 0) in uvec4 q; uniform mat4 uCam, uShade; uniform vec3 uOff; uniform bool uDepth;
+layout(location = 0) in uvec4 q;
+#ifdef ODD
+layout(location = 1) in ivec4 e; float s16(int v) { return float(v << 16 >> 16) / 256.; } float s10(int v, int by) { return float(v << (22 - by) >> 22) / 32.; }
+#endif
+ uniform mat4 uCam, uShade; uniform vec3 uOff; uniform bool uDepth;
 out vec3 vPos, vRel, vSun; out vec2 vPx; out float vAo; flat out vec3 vRgb, vN; flat out ivec4 vWhat; flat out ivec3 vCell; flat out uint vSkin;
 const vec3 U[10] = vec3[10](vec3(0,0,-1), vec3(0,0,1), vec3(1,0,0), vec3(1,0,0), vec3(1,0,0), vec3(-1,0,0), vec3(1,0,1), vec3(-1,0,1), vec3(-1,0,-1), vec3(1,0,-1));
 const vec3 V[10] = vec3[10](vec3(0,1,0), vec3(0,1,0), vec3(0,0,-1), vec3(0,0,1), vec3(0,1,0), vec3(0,1,0), vec3(0,1,0), vec3(0,1,0), vec3(0,1,0), vec3(0,1,0));
@@ -35,7 +39,13 @@ void main() {
   if (ao.x + ao.w < ao.y + ao.z) i = int[4](1, 3, 0, 2)[i];
   vec2 k = vec2(i & 1, i >> 1), s = vec2(q.x >> 20 & 63u, q.x >> 26 & 63u); if (dir > 9) { dir -= 10; s *= 16.; }
   vec3 base = vec3(q.x & 1023u, q.y & 16383u, q.x >> 10 & 1023u), p = base + U[dir] * k.x * s.x + V[dir] * k.y * s.y;
-  vSkin = q.w; vPos = p / 16.; vRel = vPos + uOff; vPx = k * s; vN = N[dir]; vAo = ao[i];
+  vec3 nrm = N[dir];
+#ifdef ODD
+  // A side at any angle brings its own two edges, and says how much of its picture it shows.
+  vec3 eu = vec3(s16(e.x), s16(e.x >> 16), s16(e.y)), ev = vec3(s16(e.y >> 16), s16(e.z), s16(e.z >> 16)); s *= .5; nrm = normalize(cross(eu, ev));
+  p = base + vec3(s10(e.w, 0), s10(e.w, 10), s10(e.w, 20)) + eu * k.x + ev * k.y;
+#endif
+  vSkin = q.w; vPos = p / 16.; vRel = vPos + uOff; vPx = k * s; vN = nrm; vAo = ao[i];
   vCell = ivec3(floor((base + (U[dir] * s.x + V[dir] * s.y) * .5 - (dir < 6 ? N[dir] : vec3(0))) / 16.));
   vRgb = lin(vec3(q.z & 255u, q.z >> 8 & 255u, q.z >> 16 & 255u) / 255.);
   vWhat = ivec4(q.y >> 18 & 15u, q.y >> 22 & 15u, q.y >> 26 & 15u, dir);
@@ -54,28 +64,35 @@ void main() {
   vec2 l = mod(t, 16.); ivec2 px = ivec2(floor(t)); float grain = h2(px + seed.zx * 7), rnd = h3(seed);
   vec2 w = fwidth(t); float near = clamp(1.7 - max(w.x, w.y) * .85, 0., 1.);
   vec3 c = vRgb; float a = 1., k = 1., shine = 0.;
+#ifndef ODD
   if (uDepth) { o = vec4(0.); return; }
+#endif
   bool skin = uSkins && (vSkin & 4095u) > 0u;
-  // The game's own picture of this side, the right way up on every side.
-  vec2 st = dir == 0 ? vec2(-vPos.z, -vPos.y) : dir == 1 ? vec2(vPos.z, -vPos.y) : dir < 4 ? vPos.xz : dir == 4 ? vec2(vPos.x, -vPos.y) : dir == 5 ? vec2(-vPos.x, -vPos.y) : vec2(vPx.x, 16. - vPx.y) / 16.;
-  if ((vSkin & 8192u) > 0u) st = st.yx;
+  // The game's own picture of this side, lying the way its recipe says.
+  uint lies = vSkin >> 15; vec2 along = vPx * vec2((lies & 2u) > 0u ? -1. : 1., (lies & 4u) > 0u ? -1. : 1.); if ((lies & 1u) > 0u) along = along.yx;
+  vec2 st = (vec2(vSkin >> 18 & 31u, vSkin >> 23 & 31u) + along) / 16., gx = dFdx(st), gy = dFdy(st);
+  if ((vSkin & 8192u) > 0u) { int r = int(rnd * 3.999); st = r == 0 ? st : r == 1 ? vec2(st.y, -st.x) : r == 2 ? -st : vec2(-st.y, st.x); }
+#ifdef ODD
+  if (uDepth) { if (skin ? textureGrad(uPics, vec3(st, float(vSkin & 4095u)), gx, gy).a < .4 : m == 10 || m == 14) discard; o = vec4(0.); return; }
+#endif
   if (skin) {
-    float id = float(vSkin & 4095u); vec4 px4 = texture(uPics, vec3(st, id)); c = px4.rgb; vec3 tone = vRgb / (m == 2 ? .64 : .40);
+    float id = float(vSkin & 4095u); vec4 px4 = textureGrad(uPics, vec3(st, id), gx, gy); c = px4.rgb; vec3 tone = vRgb / (m == 2 ? .64 : .40);
     if ((vSkin & 4096u) > 0u) c *= tone;
-    if ((vSkin & 16384u) > 0u) { vec4 top = texture(uPics, vec3(st, id + 1.)); c = mix(c, top.rgb * tone, top.a); }
+    if ((vSkin & 16384u) > 0u) { vec4 top = textureGrad(uPics, vec3(st, id + 1.), gx, gy); c = mix(c, top.rgb * tone, top.a); }
     if (m == 8) { a = max(px4.a, .10); shine = .5; }
     else if (m == 2) c *= px4.a < .5 ? .30 : 1.;
     else if (px4.a < .4) discard;
     if (m == 13) shine = .2;
   } else {
-#ifdef PLANTS
+#if defined(PLANTS) || defined(ODD)
   if (m == 10 || m == 14) {
     int x = int(vPx.x), y = int(vPx.y);
     if (m == 10) { float tall = 4. + h2(ivec2(x, int(rnd * 991.))) * 10.; bool hole = float(y) > tall || h2(ivec2(x / 2, int(rnd * 77.))) < .16; if (hole && near > .3) discard; k = .62 + .5 * float(y) / 14.; }
     else { bool stem = abs(x - 8) < 1 && y < 8, head = length(vec2(x, y) - vec2(7.5, 9.)) < 3.3, leaf = y < 4 && abs(x - 8) < 4 - y; if (!stem && !head && !leaf) discard; if (!head) c = lin(vec3(.30, .50, .20)); else k = .9 + .25 * h2(px); }
     k = mix(.85, k, near);
   }
-#else
+#endif
+#ifndef PLANTS
   if (m == 1) k = 1. + (grain - .5) * .26 * near + (h2(px / 3 + seed.xz) - .5) * .10 * near;
   else if (m == 2) { float g = h2(px / 2 + seed.yz * 3); k = mix(.86, (g < .24 ? .52 : .82 + g * .34) * (.9 + grain * .2), near); }
   else if (m == 4) k = 1. + (h2(px / 2 + seed.xy) - .5) * .30 * near;
@@ -125,11 +142,13 @@ void main() {
   vN = normalize(vec3(b - a, 7., d - c)); vAt = vec2(p); vRel = vec3(float(p.x) * 4., h - 1.5, float(p.y) * 4.) + uOff; gl_Position = uCam * vec4(vRel, 1.);
 }`;
 const FAR_F = SHARED + `
-in vec3 vRel, vN; in vec2 vAt; in float vOk; out vec4 o; uniform sampler2D uPaint; uniform sampler2D uDone; uniform vec4 uDoneAt; uniform vec2 uHere; uniform float uReach;
+in vec3 vRel, vN; in vec2 vAt; in float vOk; out vec4 o; uniform sampler2D uPaint; uniform sampler2D uDone; uniform vec4 uDoneAt; uniform vec2 uHere; uniform float uReach; uniform bool uSkins;
 void main() {
   vec4 p = texture(uPaint, vAt / 128.); if (p.a < .5 || vOk < .999) discard; // nothing reaches out to land that was never made
   vec2 cell = floor((uHere + vAt * 4.) / 32.) - uDoneAt.xy; if (all(greaterThanEqual(cell, vec2(0.))) && all(lessThan(cell, vec2(64.))) && texelFetch(uDone, ivec2(cell), 0).r > .5) discard;
-  vec3 c = lin(p.rgb) * .80; c = mix(c, vec3(dot(c, vec3(.25, .6, .15))), .14); vec3 n = normalize(vN), v = normalize(vRel);
+  vec3 c = lin(p.rgb) * .80; c = mix(c, vec3(dot(c, vec3(.25, .6, .15))), .14);
+  // The game's own grass and leaves are deeper than the flat map's, so far land follows them.
+  if (uSkins) c *= mix(vec3(1.), vec3(.50, .56, .46), smoothstep(.0, .35, (c.g - max(c.r, c.b)) / max(c.g, .001))); vec3 n = normalize(vN), v = normalize(vRel);
   vec3 col = c * (uAmb * (.62 + .38 * n.y) + uSunCol * max(dot(n, uSun), 0.) * .94);
   float fog = smoothstep(uReach * .45, uReach, length(vRel)); o = vec4(show(mix(col, skyAt(normalize(vec3(v.x, max(v.y, .02), v.z))), fog * .96)), 1.);
 }`;
@@ -150,14 +169,14 @@ export function make3d(canvas, world, on) {
     gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error("3D view: " + gl.getProgramInfoLog(p));
     const u = {}; for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); } return { p, u };
   };
-  const sky = program(SKY_V, SKY_F), block = program(BLOCK_V, BLOCK_F), with_ = (x) => program(BLOCK_V, BLOCK_F.replace("in vec3 vPos", x + "\nin vec3 vPos")), plant = with_("#define PLANTS"), fades = with_("#define FADES"), far = program(FAR_V, FAR_F), none = gl.createVertexArray();
+  const sky = program(SKY_V, SKY_F), block = program(BLOCK_V, BLOCK_F), with_ = (x) => program(BLOCK_V, BLOCK_F.replace("in vec3 vPos", x + "\nin vec3 vPos")), plant = with_("#define PLANTS"), fades = with_("#define FADES"), odd = program(BLOCK_V.replace("layout(location = 0)", "#define ODD\nlayout(location = 0)"), BLOCK_F.replace("in vec3 vPos", "#define ODD\nin vec3 vPos")), far = program(FAR_V, FAR_F), none = gl.createVertexArray();
   const texture = (unit, set) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, set?.smooth ? gl.LINEAR : gl.NEAREST); return t; };
   const shade = texture(0, { smooth: true }); gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SHADOW, SHADOW, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
   const shadeTo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, shadeTo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shade, 0); gl.drawBuffers([gl.NONE]); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   const done = texture(3), marks = new Uint8Array(4096); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 64, 64, 0, gl.RED, gl.UNSIGNED_BYTE, marks);
   // The game's own pictures, one layer each. They wait in the graphics card's memory, 1 KB apiece.
   const pics = gl.createTexture(); let skinned = false; gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, pics); gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.SRGB8_ALPHA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-  for (const b of [block, plant, fades]) { gl.useProgram(b.p); gl.uniform1i(b.u.uPics, 5); }
+  for (const b of [block, plant, fades, odd]) { gl.useProgram(b.p); gl.uniform1i(b.u.uPics, 5); }
   function dress(data) {
     const n = data?.byteLength > 4 ? new DataView(data).getUint32(0, true) : 0; if (n < 2 || n > gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS)) return false;
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, pics); gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.SRGB8_ALPHA8, 16, 16, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(data, 4, n * 1024)); gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
@@ -174,10 +193,11 @@ export function make3d(canvas, world, on) {
 
   // ---- land and patches come in from the core, nearest first ----
   const layer = (buffer, from) => { const v = gl.createVertexArray(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.enableVertexAttribArray(0); gl.vertexAttribIPointer(0, 4, gl.UNSIGNED_INT, 16, from); gl.vertexAttribDivisor(0, 1); gl.bindVertexArray(null); return v; };
-  const drop = (p) => { if (p.buffer) { gl.deleteBuffer(p.buffer); gl.deleteVertexArray(p.solid); gl.deleteVertexArray(p.clear); gl.deleteVertexArray(p.green); p.buffer = null; } };
+  const slants = (buffer, from) => { const v = gl.createVertexArray(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); for (const i of [0, 1]) { gl.enableVertexAttribArray(i); if (i) gl.vertexAttribIPointer(1, 4, gl.INT, 32, from + 16); else gl.vertexAttribIPointer(0, 4, gl.UNSIGNED_INT, 32, from); gl.vertexAttribDivisor(i, 1); } gl.bindVertexArray(null); return v; };
+  const drop = (p) => { if (p.buffer) { gl.deleteVertexArray(p.slant); gl.deleteBuffer(p.buffer); gl.deleteVertexArray(p.solid); gl.deleteVertexArray(p.clear); gl.deleteVertexArray(p.green); p.buffer = null; } };
   function filled(key, p, data) {
-    const [n, c, lo] = new Int32Array(data, 0, 3), old = !!p.buffer; drop(p); Object.assign(p, { n, c, lo, ready: true, stale: false, born: old ? 0 : performance.now() });
-    if (n + c) { const q = new Uint32Array(data, 12); let hi = 0, first = 0; for (let i = 1; i < q.length; i += 4) { const y = q[i] & 16383; if (y > hi) hi = y; if (!first && i < n * 4 && (q[i] >>> 14 & 15) > 5 && (q[i] >>> 14 & 15) < 10) first = (i - 1) / 4; } p.blocks = first || n; p.plants = n - p.blocks; p.hi = lo + hi / 16 + 1; p.buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, p.buffer); gl.bufferData(gl.ARRAY_BUFFER, q, gl.STATIC_DRAW); p.solid = layer(p.buffer, 0); p.green = layer(p.buffer, p.blocks * 16); p.clear = layer(p.buffer, n * 16); }
+    const [n, c, lo, s] = new Int32Array(data, 0, 4), old = !!p.buffer; drop(p); Object.assign(p, { n, c, lo, slants: s, ready: true, stale: false, born: old ? 0 : performance.now() });
+    if (n + c + s) { const q = new Uint32Array(data, 16); let hi = 0, first = 0; for (let i = 1; i < (n + c) * 4; i += 4) { const y = q[i] & 16383; if (y > hi) hi = y; if (!first && i < n * 4 && (q[i] >>> 14 & 15) > 5 && (q[i] >>> 14 & 15) < 10) first = (i - 1) / 4; } p.blocks = first || n; p.plants = n - p.blocks; p.hi = lo + hi / 16 + 1; p.buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, p.buffer); gl.bufferData(gl.ARRAY_BUFFER, q, gl.STATIC_DRAW); p.solid = layer(p.buffer, 0); p.slant = slants(p.buffer, (n + c) * 16); p.green = layer(p.buffer, p.blocks * 16); p.clear = layer(p.buffer, n * 16); }
     fresh++; markKey = ""; wake(500);
   }
   function filledLand(key, l, data) {
@@ -254,8 +274,10 @@ export function make3d(canvas, world, on) {
       shadeM = new Float32Array([xv[0] / size, yv[0] / size, -zv[0] / d, 0, xv[1] / size, yv[1] / size, -zv[1] / d, 0, xv[2] / size, yv[2] / size, -zv[2] / d, 0, -dot(xv, c) / size, -dot(yv, c) / size, dot(zv, c) / d, 1]);
       const key = [sx, sy, sz, size, fresh, set.hour, set.mood].join();
       if (key !== shadeKey) {
-        shadeKey = key; gl.bindFramebuffer(gl.FRAMEBUFFER, shadeTo); gl.viewport(0, 0, SHADOW, SHADOW); gl.clear(gl.DEPTH_BUFFER_BIT); gl.useProgram(block.p); gl.uniformMatrix4fv(block.u.uShade, false, shadeM); gl.uniform1i(block.u.uDepth, 1); gl.uniform1i(block.u.uMap, 4); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2);
-        for (const p of all) { if (!p.blocks || Math.max(Math.abs(p.x * EVERY + 16 - sx), Math.abs(p.z * EVERY + 16 - sz)) > size * 1.5 + 60) continue; gl.uniform3fv(block.u.uOff, here(p)); gl.bindVertexArray(p.solid); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, p.blocks); }
+        shadeKey = key; gl.bindFramebuffer(gl.FRAMEBUFFER, shadeTo); gl.viewport(0, 0, SHADOW, SHADOW); gl.clear(gl.DEPTH_BUFFER_BIT); gl.useProgram(block.p); gl.uniformMatrix4fv(block.u.uShade, false, shadeM); gl.uniform1i(block.u.uDepth, 1); gl.uniform1i(block.u.uMap, 4); const near = (p) => Math.max(Math.abs(p.x * EVERY + 16 - sx), Math.abs(p.z * EVERY + 16 - sz)) <= size * 1.5 + 60; gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2);
+        for (const p of all) { if (!p.blocks || !near(p)) continue; gl.uniform3fv(block.u.uOff, here(p)); gl.bindVertexArray(p.solid); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, p.blocks); }
+        // Fences, torches and crops cast theirs too, as long as they are large enough to see.
+        if (size < 170 && all.some((p) => p.slants)) { gl.useProgram(odd.p); gl.uniformMatrix4fv(odd.u.uShade, false, shadeM); gl.uniform1i(odd.u.uDepth, 1); gl.uniform1i(odd.u.uMap, 4); gl.uniform1i(odd.u.uSkins, skinned && set.skins ? 1 : 0); gl.disable(gl.CULL_FACE); for (const p of all) if (p.slants && near(p)) { gl.uniform3fv(odd.u.uOff, here(p)); gl.bindVertexArray(p.slant); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, p.slants); } gl.enable(gl.CULL_FACE); }
         gl.disable(gl.POLYGON_OFFSET_FILL); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       }
     }
@@ -273,11 +295,12 @@ export function make3d(canvas, world, on) {
     const arrivals = order.filter(([, p]) => p.blocks && young(p));
     if (arrivals.length) { ready(fades); for (const [, p] of arrivals) { each(p, fades); gl.uniform1f(fades.u.uFade, clamp((t - p.born) / 320, .06, 1)); some(fades, p.solid, p.blocks); } }
     const green = order.filter(([d, p]) => p.plants && d < 210 && !young(p)); if (green.length) { ready(plant); for (const [, p] of green) { each(p, plant); some(plant, p.green, p.plants); } }
+    const slant = order.filter(([d, p]) => p.slants && d < 330 && !young(p)); if (slant.length) { ready(odd); for (const [, p] of slant) { each(p, odd); some(odd, p.slant, p.slants); } }
     // Then the land further out, left open where real blocks already stand.
     const mx = Math.floor(goal.x / EVERY) - 32, mz = Math.floor(goal.z / EVERY) - 32, mk = mx + "," + mz + "," + fresh;
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, done);
     if (mk !== markKey) { markKey = mk; marks.fill(0); for (const p of patches.values()) if (p.ready && (!p.born || t - p.born > 330)) { const x = p.x - mx, z = p.z - mz; if (x >= 0 && z >= 0 && x < 64 && z < 64) marks[z * 64 + x] = 255; } gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 64, gl.RED, gl.UNSIGNED_BYTE, marks); if ([...patches.values()].some((p) => p.born && t - p.born <= 330)) markKey = ""; }
-    gl.useProgram(far.p); light(far, w); gl.uniformMatrix4fv(far.u.uCam, false, M); gl.uniform1i(far.u.uPaint, 1); gl.uniform1i(far.u.uHigh, 2); gl.uniform1i(far.u.uDone, 3); gl.uniform4f(far.u.uDoneAt, mx, mz, 0, 0); gl.uniform1f(far.u.uReach, reach); gl.bindVertexArray(land);
+    gl.useProgram(far.p); light(far, w); gl.uniformMatrix4fv(far.u.uCam, false, M); gl.uniform1i(far.u.uPaint, 1); gl.uniform1i(far.u.uHigh, 2); gl.uniform1i(far.u.uDone, 3); gl.uniform4f(far.u.uDoneAt, mx, mz, 0, 0); gl.uniform1f(far.u.uReach, reach); gl.uniform1i(far.u.uSkins, skinned && set.skins ? 1 : 0); gl.bindVertexArray(land);
     for (const l of lands.values()) if (l.ready) { const c = [(l.x + .5) * 512 - eye[0], 70 - eye[1], (l.z + .5) * 512 - eye[2]]; if (dot(c, F) < -420) continue; gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, l.paint); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, l.tex); gl.uniform3f(far.u.uOff, l.x * 512 - eye[0], -eye[1], l.z * 512 - eye[2]); gl.uniform2f(far.u.uHere, l.x * 512, l.z * 512); gl.drawElements(gl.TRIANGLES, 128 * 128 * 6, gl.UNSIGNED_SHORT, 0); }
     // Water and glass last, from the back.
     gl.useProgram(block.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
