@@ -15,7 +15,8 @@ Only the newest. Kiln updates itself unless that is turned off.
 - **Updates** are checked against a key built into the app. One that isn't signed by the publisher is thrown away.
 - **Friends** can do only what their role allows, on the servers they were given. Removing someone works at once. Nobody can become the owner by signing in.
 - **Google sign-in** happens on Google's own page, so Kiln never sees a password. Kiln drops Google's keys straight after learning who someone is.
-- **Secrets** such as Discord webhooks and tunnel tokens are encrypted with your Windows account.
+- **Google Drive** access covers only files Kiln made there. Friends and phones can't reach it, and every copy is checked after it arrives and before it is restored.
+- **Secrets** such as Discord webhooks, tunnel tokens and the Google Drive key are encrypted with your Windows account.
 - **Mods for friends** are looked up on Modrinth by the friend's own Kiln. A host can't send a program.
 - **Java** keeps itself up to date.
 

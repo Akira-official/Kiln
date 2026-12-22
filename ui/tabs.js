@@ -1,7 +1,10 @@
 // What is inside each tab of a server's page.
-import { COVERS, S, cover, drawHero, drawMain, forgetCover, go, guard, isUp, kindOf, now, put, start, ui } from "./app.js";
+import { COVERS, S, cover, drawHero, drawMain, forgetCover, guard, isUp, kindOf, now, put, ui } from "./app.js";
+import { removeServer } from "./acts.js";
+import { cloudBits } from "./cloud.js";
+import { tabConsole } from "./console.js";
 import { packCard } from "./people.js";
-import { $, ask, busy, call, choose, copy, fill, flip, gb, h, icon, memorySlider, oops, plural, prompt, sheet, size, toast, when } from "./kit.js";
+import { face, ago, $, ask, busy, call, choose, copy, fill, flip, h, icon, memorySlider, menu, oops, plural, prompt, sheet, size, toast, undone, when } from "./kit.js";
 import { linkState, ownAddress } from "./extras.js";
 import { block, follow, picture2, versionPicker } from "./make.js";
 
@@ -9,7 +12,7 @@ export const TABS = (s) => {
   const k = kindOf(s), a = k.addons || [];
   return [["console", "Console"], ["players", "Players"], a.length && ["addons", a.length > 1 ? "Plugins and mods" : a[0].what === "mod" ? "Mods" : "Plugins"], ["files", "Files"], k.props && ["game", "Game"], ["network", "Network"], ["tasks", "Schedules"], ["discord", "Discord"], ["backups", "Backups"], ["settings", "Settings"]].filter(Boolean);
 };
-const DRAW = { console: tabConsole, players: tabPlayers, addons: tabAddons, files: tabFiles, game: tabGame, network: tabNetwork, tasks: tabTasks, discord: tabDiscord, backups: tabBackups, settings: tabSettings };
+const DRAW = { console: () => tabConsole({ still, lan, copyBtn, linkLine }), players: tabPlayers, addons: tabAddons, files: tabFiles, game: tabGame, network: tabNetwork, tasks: tabTasks, discord: tabDiscord, backups: tabBackups, settings: tabSettings };
 export function drawTab() { ui.gauges = ui.reload = ui.update = null; ui.body.className = ""; ui.body.style.height = ""; DRAW[S.tab](); }
 /** The server changed: refresh only what shows it, never what is being typed. */
 export function onServer(s) { ui.update?.(s); }
@@ -21,78 +24,6 @@ const later = () => isUp(now()) && toast("Restart the server for this to work.")
 
 // ---- console ------------------------------------------------------------------
 
-function lineEl(t) {
-  const c = t.startsWith("> ") ? "you" : /\b(ERROR|FATAL|SEVERE)\b|^\s+at |Exception/.test(t) ? "err" : /\bWARN(ING)?\b/.test(t) ? "warn" : "";
-  const m = !c && t.match(/^(\[?[^\]]*\](?: \[[^\]]*\])*:? )(.*)$/s), q = ui.filter?.value.toLowerCase();
-  return h("div", { className: c + (q && !t.toLowerCase().includes(q) ? " no" : "") }, m ? [h("i", {}, m[1]), m[2]] : t);
-}
-export function addLines(lines) {
-  const box = ui.lines, low = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  $(".blank", box)?.remove();
-  box.append(...lines.map(lineEl));
-  while (box.childElementCount > 1500) box.firstChild.remove();
-  if (low) box.scrollTop = box.scrollHeight;
-}
-
-async function tabConsole() {
-  const s = now(), k = kindOf(s), past = [];
-  let at = 0;
-  ui.lines = h("div", { className: "lines", tabIndex: 0, role: "log", "aria-label": "Server messages" });
-  ui.filter = h("input", { type: "search", placeholder: "Filter messages", "aria-label": "Filter messages", oninput: () => { const q = ui.filter.value.toLowerCase(); for (const l of ui.lines.children) l.classList.toggle("no", !!q && !l.textContent.toLowerCase().includes(q)); ui.lines.scrollTop = ui.lines.scrollHeight; } });
-  const input = h("input", { type: "text", spellcheck: false, autocomplete: "off", "aria-label": "Command", onkeydown: (e) => {
-    if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
-    e.preventDefault();
-    at = Math.max(0, Math.min(past.length, at + (e.key === "ArrowUp" ? -1 : 1)));
-    input.value = past[at] || "";
-  } });
-  const send = (c) => call("send", { id: s.id, command: c }).then(() => addLines(["> " + c]), oops);
-  const quick = k.family === "java" && !k.own ? [["Make it day", "time set day"], ["Stop the rain", "weather clear"], ["Save now", "save-all"]] : [];
-  const cmd = h("form", { className: "cmd", onsubmit: (e) => { e.preventDefault(); const c = input.value.trim(); if (!c) return; past.push(c); at = past.length; input.value = ""; send(c); } }, input, h("button", { className: "btn hot" }, "Send"));
-  const tools = h("div", { className: "tools" }, ui.filter, h("span", { className: "grow" }), quick.map(([t, c]) => h("button", { className: "btn bare slim quick", onclick: () => send(c) }, t)),
-    h("button", { className: "btn bare slim", title: "Copy all messages", "aria-label": "Copy all messages", onclick: () => copy([...ui.lines.children].map((l) => l.textContent).join("\n"), "Messages copied.") }, icon("copy")));
-  const side = h("aside", { className: "info", "aria-label": "At a glance" });
-  ui.body.style.height = "100%";
-  fill(ui.body, h("div", { className: "con" }, h("div", { className: "term" }, tools, ui.lines, cmd), side));
-
-  const addr = h("section"), web = h("section"), mem = h("section"), cpu = h("section"), who = h("section"), up = h("section");
-  fill(side, addr, web, mem, cpu, who, up);
-  ui.gauges = (v, g) => {
-    const one = (box, name, text, get, max) => fill(box, h("div", { className: "gauge" }, h("h3", {}, name), h("b", {}, text)), spark(g.map(get), max));
-    one(mem, "Memory", v ? `${gb(v.memoryMb)} of ${gb(now().memoryMb)}` : "Off", (x) => x.memoryMb, now().memoryMb * 1.15);
-    one(cpu, "Processor", v ? (v.cpu == null ? "…" : v.cpu + "%") : "Off", (x) => x.cpu || 0, 100);
-    const t = Math.max(0, Date.now() / 1000 - now().since) | 0, on = now().phase === "running";
-    fill(up, on && [h("h3", {}, "Running for"), h("b", {}, t < 3600 ? plural(Math.max(1, (t / 60) | 0), "minute") : `${(t / 3600) | 0} h ${((t % 3600) / 60) | 0} min`)]);
-    up.hidden = !on;
-  };
-  ui.update = (s) => {
-    const on = s.phase === "running";
-    for (const el of cmd.elements) el.disabled = !isUp(s) || s.phase === "left";
-    for (const b of tools.querySelectorAll(".quick")) b.disabled = !on;
-    input.placeholder = s.phase === "left" ? "Kiln closed unexpectedly. Stop and start the server to use its console" : isUp(s) ? (k.family === "java" ? "Type a command, like: give Steve bread 5" : "Type a command") : "Commands work while the server is on";
-    const a = lan(s);
-    fill(addr, h("h3", {}, "Address on your network"), h("div", { className: "addr" }, h("span", { className: "copyable cut" }, a), copyBtn(a, "Address copied. It works for anyone on your home network.")));
-    web.hidden = k.udp;
-    fill(web, h("h3", {}, "Internet link"), linkLine(s));
-    fill(who, h("h3", {}, "Players"), h("b", {}, k.props ? `${s.players.length} of ${s.maxPlayers}` : s.players.length), s.players.length > 0 && h("p", { className: "small soft" }, s.players.slice(0, 12).join(", ") + (s.players.length > 12 ? "…" : "")));
-  };
-  ui.update(s); ui.gauges(null, []);
-  const old = await call("log", { id: s.id }).catch(() => []);
-  if (!still(s.id, "console")) return;
-  ui.lines.replaceChildren();
-  if (old.length) addLines(old); else fill(ui.lines, h("div", { className: "blank" }, "What your server says shows up here once it starts."));
-  ui.lines.scrollTop = ui.lines.scrollHeight;
-}
-function spark(v, max) {
-  const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), n = 60;
-  s.setAttribute("viewBox", "0 0 240 44"); s.setAttribute("class", "spark"); s.setAttribute("preserveAspectRatio", "none"); s.setAttribute("aria-hidden", "true");
-  if (v.length > 1) {
-    const pts = v.map((y, i) => `${(240 - ((v.length - 1 - i) * 240) / (n - 1)).toFixed(1)},${(43 - Math.min(1, y / max) * 40).toFixed(1)}`);
-    for (const [d, a] of [[`M${pts[0].split(",")[0]},44L${pts.join("L")}L240,44Z`, { fill: "rgb(232 120 58 / .16)" }], ["M" + pts.join("L"), { fill: "none", stroke: "#e8783a", "stroke-width": 1.6, "vector-effect": "non-scaling-stroke" }]]) {
-      const p = document.createElementNS(ns, "path"); p.setAttribute("d", d); for (const [k, x] of Object.entries(a)) p.setAttribute(k, x); s.append(p);
-    }
-  }
-  return s;
-}
 const lan = (s) => `${S.about.lanIp || "localhost"}:${s.port}`;
 const copyBtn = (text, said) => h("button", { className: "btn sq", "aria-label": "Copy", title: "Copy", onclick: () => copy(text, said) }, icon("copy"));
 const SAID = "Link copied. Anyone who has it can try to join, so share it like a password.";
@@ -111,16 +42,20 @@ function tabPlayers() {
   const s = now(), k = kindOf(s), bedrock = s.kind.startsWith("bedrock"), box = h("div", { className: "stack", style: { gap: "22px" } });
   page(box);
   const guests = bedrock ? "allowlist" : "whitelist", q = (n) => (n.includes(" ") ? `"${n}"` : n);
-  const send = (c, done) => call("send", { id: s.id, command: c }).then(() => { toast(done); setTimeout(() => still(s.id, "players") && lists(), 700); }, oops);
+  const send = (c, done) => call("send", { id: s.id, command: c }).then(() => { if (done) toast(done); setTimeout(() => still(s.id, "players") && lists(), 700); }, oops);
   if (k.family === "proxy") {
     ui.update = (s) => fill(box, head(s.players.length ? `${plural(s.players.length, "player")} on the network` : "Nobody is on the network", "Players are managed on the servers behind it."), s.players.length > 0 && h("div", { className: "list" }, s.players.map((p) => h("div", { className: "item" }, picture2(null, p), h("b", {}, p)))));
     return ui.update(s);
   }
-  const online = h("div", { className: "stack" }), known = h("div", { className: "form", style: { "align-items": "start" } });
+  const ban = (p) => send(`ban ${q(p)}`, "").then(() => undone(`${p} is banned.`, () => send(`pardon ${q(p)}`, `${p} can come back.`)));
+  const pmenu = (p) => (e) => menu(e, [p, ["Make operator", "crown", () => send(`op ${q(p)}`, `${p} can use commands.`)], ["Add to guest list", "plus", () => send(`${guests} add ${q(p)}`, `${p} is on the guest list.`)], !bedrock && ["Creative mode", "spark", () => send(`gamemode creative ${q(p)}`, `${p} is in creative mode.`)], !bedrock && ["Survival mode", "spark", () => send(`gamemode survival ${q(p)}`, `${p} is in survival mode.`)], ["Copy name", "copy", () => copy(p, "Name copied.")], null, ["Kick", "out", () => send(`kick ${q(p)}`, `${p} was sent out. They can come back.`)], !bedrock && ["Ban", "close", () => ban(p), { bad: true }]]);
+  const past = h("section"), online = h("div", { className: "stack" }), known = h("div", { className: "form", style: { "align-items": "start" } });
   const name = h("input", { type: "text", placeholder: "Player name", "aria-label": "Player name", maxLength: 32, spellcheck: false });
   const byName = (cmd, done) => () => { const n = name.value.trim(); if (!(k.family === "bedrock" ? /^[\w .'-]{1,32}$/ : /^\.?\w{1,16}$/).test(n)) return oops("Type a player's exact name first."); send(`${cmd} ${q(n)}`, done(n)); name.value = ""; };
   const act = h("fieldset", { style: { border: 0, padding: 0, margin: 0 }, className: "row" }, h("div", { style: { width: "240px" } }, name), h("button", { className: "btn", onclick: byName(guests + " add", (n) => `${n} is on the guest list.`) }, "Add to guest list"), h("button", { className: "btn", onclick: byName("op", (n) => `${n} can use commands.`) }, "Make operator"), !bedrock && h("button", { className: "btn", onclick: byName("ban", (n) => `${n} is banned.`) }, "Ban"));
-  fill(box, online, h("section", { className: "card stack" }, h("div", {}, h("h3", {}, "Someone who isn't on right now"), h("p", { className: "hint" }, "Type their name, then choose. The server has to be running.")), act), known);
+  fill(box, online, h("section", { className: "card stack" }, h("div", {}, h("h3", {}, "Someone who isn't on right now"), h("p", { className: "hint" }, "Type their name, then choose. The server has to be running.")), act), known, past);
+  const played = (n) => (n < 3600 ? plural(Math.max(1, Math.round(n / 60)), "minute") : `${+(n / 3600).toFixed(n < 36000 ? 1 : 0)} hours`);
+  call("folk", { id: s.id }).then((all) => all.length && fill(past, h("h2", { style: { "margin-bottom": "10px" } }, "Who has played"), h("div", { className: "list" }, all.slice(0, 50).map((p) => h("div", { className: "item", oncontextmenu: now()?.phase === "running" ? pmenu(p.name) : null }, face(p.name), h("div", { className: "grow" }, h("b", {}, p.name), h("p", {}, `Played ${played(p.secs)} in ${plural(p.visits, "visit")}`)), h("span", { className: "small soft" }, `Last on ${ago(p.last)}`))))), () => {});
   async function lists() {
     const l = await call("player_lists", { id: s.id }).catch(() => null);
     if (!l || !still(s.id, "players")) return;
@@ -132,9 +67,9 @@ function tabPlayers() {
     const on = s.phase === "running";
     act.disabled = !on;
     fill(online, head(on ? (s.players.length ? `${s.players.length} of ${s.maxPlayers} players on` : "Nobody is on yet") : "The server is off", on ? (s.players.length ? null : "Share the address or link in Network to invite someone.") : "Start it to let people in and manage them."),
-      s.players.length > 0 && h("div", { className: "list" }, s.players.map((p) => h("div", { className: "item" }, picture2(null, p), h("b", { className: "grow cut" }, p),
+      s.players.length > 0 && h("div", { className: "list" }, s.players.map((p) => h("div", { className: "item", oncontextmenu: pmenu(p) }, picture2(null, p), h("b", { className: "grow cut" }, p),
         h("button", { className: "btn slim", onclick: () => send(`op ${q(p)}`, `${p} can use commands.`) }, "Make operator"), h("button", { className: "btn slim", onclick: () => send(`kick ${q(p)}`, `${p} was sent out. They can come back.`) }, "Kick"),
-        !bedrock && h("button", { className: "btn slim bad", onclick: async () => { if (await ask(`Ban ${p}?`, "They are sent out and cannot come back until you unban them.", "Ban")) send(`ban ${q(p)}`, `${p} is banned.`); } }, "Ban")))));
+        !bedrock && h("button", { className: "btn slim bad", onclick: () => ban(p) }, "Ban")))));
     lists();
   };
   ui.update(s);
@@ -151,9 +86,11 @@ async function tabAddons() {
     const list = await call("addon_list", args).catch((e) => (oops(e), []));
     if (!still(s.id, "addons")) return;
     have = new Set(list.map((x) => x.project).filter(Boolean));
-    fill(mine, list.length ? list.map((x) => h("div", { className: "item" }, picture2(x.icon, x.title), h("div", { className: "grow" }, h("b", { className: "cut" }, x.title), h("p", { className: "cut" }, x.on ? x.file : "Off")),
-      h("input", { type: "checkbox", className: "switch", checked: x.on, "aria-label": `Use ${x.title}`, onchange: async () => { await call("addon_toggle", { ...args, file: x.file }).then(later, oops); refresh(); } }),
-      h("button", { className: "btn sq bare", "aria-label": `Remove ${x.title}`, title: "Move to the Recycle Bin", onclick: async (e) => { await busy(e.currentTarget, null, () => call("addon_remove", { ...args, file: x.file }).then(later)); refresh(); } }, icon("bin")))) : h("p", { className: "blank" }, a.search ? `No ${what}s yet. Add one below and Kiln picks the version that fits.` : `No ${what}s yet. Add files you downloaded.`));
+    const drop = async (x) => { const token = await call("addon_remove", { ...args, file: x.file }); later(); refresh(); undone(`${x.title} is in the Recycle Bin.`, async () => { await call("bring_back", { token }); if (still(s.id, "addons")) refresh(); }); };
+    const flick = async (x) => { await call("addon_toggle", { ...args, file: x.file }).then(later, oops); refresh(); };
+    fill(mine, list.length ? list.map((x) => h("div", { className: "item", oncontextmenu: (e) => menu(e, [x.title, [x.on ? "Turn off" : "Turn on", x.on ? "stop" : "play", () => flick(x)], ["Show its folder", "folder", () => call("open_folder", { id: s.id })], null, ["Remove", "bin", () => drop(x), { bad: true }]]) }, picture2(x.icon, x.title), h("div", { className: "grow" }, h("b", { className: "cut" }, x.title), h("p", { className: "cut" }, x.on ? x.file : "Off")),
+      h("input", { type: "checkbox", className: "switch", checked: x.on, "aria-label": `Use ${x.title}`, onchange: () => flick(x) }),
+      h("button", { className: "btn sq bare", "aria-label": `Remove ${x.title}`, title: "Move to the Recycle Bin", onclick: (e) => busy(e.currentTarget, null, () => drop(x)) }, icon("bin")))) : h("p", { className: "blank" }, a.search ? `No ${what}s yet. Add one below and Kiln picks the version that fits. You can also drop files anywhere on this window.` : `No ${what}s yet. Add files you downloaded.`));
   };
   const search = async () => {
     const me = ++turn, q = asked[s.id + what] || "";
@@ -178,23 +115,28 @@ async function tabAddons() {
 // ---- files ---------------------------------------------------------------------
 
 const where = {};
+export const here = (s) => where[s.id] || "";
 async function tabFiles() {
   const s = now(), at = where[s.id] || "", join = (n) => (at ? at + "/" : "") + n, open = (p) => { where[s.id] = p; tabFiles(); };
   let list;
   try { list = await call("files_list", { id: s.id, path: at }); } catch (e) { if (at) return open(at.split("/").slice(0, -1).join("/")); return oops(e); }
   if (!still(s.id, "files")) return;
   const act = (name, args, said) => call(name, { id: s.id, ...args }).then(() => { if (said) toast(said); tabFiles(); }, oops);
+  const drop = async (f) => { const token = await call("file_delete", { id: s.id, path: join(f.name) }); if (still(s.id, "files")) tabFiles(); undone(`${f.name} is in the Recycle Bin.`, async () => { await call("bring_back", { token }); if (still(s.id, "files")) tabFiles(); }); };
+  const rename = async (f) => { const n = await prompt("Rename", "New name", f.name, "Rename"); if (n && n !== f.name) act("file_rename", { from: join(f.name), to: join(n) }); };
+  const show = (f) => (f.dir ? open(join(f.name)) : editFile(s, join(f.name)));
+  const fmenu = (f) => (e) => menu(e, [f.name, [f.dir ? "Open" : "Edit", f.dir ? "folder" : "pen", () => show(f)], ["Rename", "pen", () => rename(f)], /\.zip$/i.test(f.name) && ["Unpack", "box", () => act("file_extract", { path: join(f.name) }, "Unpacked.")], ["Copy name", "copy", () => copy(f.name, "Name copied.")], ["Open the server's folder", "folder", () => call("open_folder", { id: s.id })], null, ["Delete", "bin", () => drop(f), { bad: true }]]);
   const make = async (folder) => { const n = await prompt(folder ? "New folder" : "New file", "Name", "", "Create"); if (n) act("file_make", { path: join(n), folder }); };
   const parts = at ? at.split("/") : [];
   ui.body.style.height = "";
   page(h("div", { className: "head" }, h("nav", { className: "crumbs", "aria-label": "Folder" }, h("button", { onclick: () => open("") }, s.name), parts.map((p, i) => [h("span", { className: "soft" }, "/"), h("button", { onclick: () => open(parts.slice(0, i + 1).join("/")) }, p)])),
     h("div", { className: "row" }, h("button", { className: "btn slim", onclick: () => make(false) }, icon("file"), "New file"), h("button", { className: "btn slim", onclick: () => make(true) }, icon("folder"), "New folder"),
       h("button", { className: "btn slim", onclick: async () => { const files = await call("pick", { what: "files" }).catch((e) => (oops(e), [])); if (files.length) act("file_import", { path: at, files }, "Copied in."); } }, icon("up"), "Add files"), h("button", { className: "btn slim", onclick: () => call("open_folder", { id: s.id }).catch(oops) }, "Open in Explorer"))),
-    h("div", { className: "list" }, list.length ? h("table", { className: "files" }, h("tbody", {}, list.map((f) => h("tr", {}, h("td", {}, h("button", { className: "open", onclick: () => (f.dir ? open(join(f.name)) : editFile(s, join(f.name))) }, h("span", { className: f.dir ? "dir" : "", style: { display: "flex" } }, icon(f.dir ? "folder" : "file")), h("span", { className: "cut" }, f.name))),
+    h("div", { className: "list" }, list.length ? h("table", { className: "files" }, h("tbody", {}, list.map((f) => h("tr", { oncontextmenu: fmenu(f) }, h("td", {}, h("button", { className: "open", onclick: () => show(f) }, h("span", { className: f.dir ? "dir" : "", style: { display: "flex" } }, icon(f.dir ? "folder" : "file")), h("span", { className: "cut" }, f.name))),
       h("td", {}, f.dir ? "" : size(f.size)), h("td", {}, f.at ? when(f.at) : ""), h("td", {}, h("span", { style: { display: "inline-flex", gap: "2px" } },
         /\.zip$/i.test(f.name) && h("button", { className: "btn bare sq", title: "Unpack", "aria-label": `Unpack ${f.name}`, onclick: () => act("file_extract", { path: join(f.name) }, "Unpacked.") }, icon("box")),
-        h("button", { className: "btn bare sq", title: "Rename", "aria-label": `Rename ${f.name}`, onclick: async () => { const n = await prompt("Rename", "New name", f.name, "Rename"); if (n && n !== f.name) act("file_rename", { from: join(f.name), to: join(n) }); } }, icon("pen")),
-        h("button", { className: "btn bare sq", title: "Move to the Recycle Bin", "aria-label": `Delete ${f.name}`, onclick: async () => { if (await ask(`Delete ${f.name}?`, "It moves to the Recycle Bin.", "Delete")) act("file_delete", { path: join(f.name) }); } }, icon("bin")))))))) : h("p", { className: "blank" }, "This folder is empty.")));
+        h("button", { className: "btn bare sq", title: "Rename", "aria-label": `Rename ${f.name}`, onclick: () => rename(f) }, icon("pen")),
+        h("button", { className: "btn bare sq", title: "Move to the Recycle Bin", "aria-label": `Delete ${f.name}`, onclick: (e) => busy(e.currentTarget, null, () => drop(f)) }, icon("bin")))))))) : h("p", { className: "blank" }, "This folder is empty. Drop files here to add them.")));
 }
 
 async function editFile(s, path) {
@@ -288,7 +230,7 @@ function tabTasks() {
   };
   page(head("Schedules", "Things Kiln does by itself. Kiln has to be running, which it is while it sits in the tray.", h("button", { className: "btn hot", onclick: () => edit() }, icon("plus"), "New schedule")),
     h("div", { className: "list" }, all.length ? all.map((t, i) => h("div", { className: "item" }, h("div", { className: "grow" }, h("b", { className: "cut" }, t.action === "command" ? t.command : ACTS[t.action]), h("p", {}, says(t))),
-      h("input", { type: "checkbox", className: "switch", checked: t.on, "aria-label": "On", onchange: (e) => keep(all.map((x, n) => (n === i ? { ...x, on: e.target.checked } : x))) }), h("button", { className: "btn sq bare", "aria-label": "Change", title: "Change", onclick: () => edit(t, i) }, icon("pen")), h("button", { className: "btn sq bare", "aria-label": "Remove", title: "Remove", onclick: () => keep(all.filter((_, n) => n !== i)) }, icon("bin"))))
+      h("input", { type: "checkbox", className: "switch", checked: t.on, "aria-label": "On", onchange: (e) => keep(all.map((x, n) => (n === i ? { ...x, on: e.target.checked } : x))) }), h("button", { className: "btn sq bare", "aria-label": "Change", title: "Change", onclick: () => edit(t, i) }, icon("pen")), h("button", { className: "btn sq bare", "aria-label": "Remove", title: "Remove", onclick: () => keep(all.filter((_, n) => n !== i)).then(() => undone("Schedule removed.", () => save(s, { tasks: all }, null).then(() => still(s.id, "tasks") && tabTasks()))) }, icon("bin"))))
       : h("div", { className: "blank" }, "Nothing scheduled. A nightly restart keeps a busy server quick.", h("button", { className: "btn", onclick: () => keep([{ on: true, action: "restart", command: "", every: 0, at: 300, days: 127 }]) }, `Restart every day at ${clock(300)}`))));
 }
 const taskSheet = (old) => sheet(old ? "Change schedule" : "New schedule", (end) => {
@@ -306,22 +248,25 @@ const taskSheet = (old) => sheet(old ? "Change schedule" : "New schedule", (end)
 // ---- backups --------------------------------------------------------------------
 
 function tabBackups() {
-  const s = now(), k = kindOf(s), list = h("div", { className: "list" }), live = k.family === "java";
+  const s = now(), k = kindOf(s), list = h("div", { className: "list" }), live = k.family === "java", bits = cloudBits(s, () => still(s.id, "backups"));
   const btn = h("button", { className: "btn hot", onclick: (e) => busy(e.currentTarget, "Copying…", async () => { await call("backup_now", { id: s.id }); toast("Backup saved."); ui.reload?.(); }) }, icon("down"), "Back up now");
   page(head("Backups", k.family === "proxy" ? "A copy of its settings and plugins that you can go back to." : live ? "A copy of your whole world that you can go back to. Works while people are playing." : "A copy of your worlds that you can go back to. The server has to be off for a moment.", btn),
     h("section", { className: "card form" }, h("label", { className: "field" }, "Back up by itself", choose([[0, "Never"], [1, "Every hour"], [3, "Every 3 hours"], [6, "Every 6 hours"], [12, "Every 12 hours"], [24, "Every day"]], s.backupHours, (v) => save(s, { backupHours: +v }).catch(oops)), h("small", {}, live ? "While the server is on" : k.family === "proxy" ? "Use a schedule for this kind of server" : "When the server stops, if it has been that long")),
-      h("label", { className: "field" }, "Automatic copies to keep", choose([3, 5, 10, 20, 50].map((n) => [n, `Newest ${n}`]), s.backupKeep, (v) => save(s, { backupKeep: +v }).catch(oops)), h("small", {}, "The ones you make stay until you delete them"))), list);
+      h("label", { className: "field" }, "Automatic copies to keep", choose([3, 5, 10, 20, 50].map((n) => [n, `Newest ${n}`]), s.backupKeep, (v) => save(s, { backupKeep: +v }).catch(oops)), h("small", {}, "The ones you make stay until you delete them"))), bits.card, list, bits.list);
   ui.update = (s) => (btn.disabled = ["starting", "stopping"].includes(s.phase) || (!live && k.family !== "proxy" && s.phase === "running"));
   ui.update(s);
   ui.reload = async () => {
     const all = await call("backups", { id: s.id }).catch((e) => (oops(e), []));
     if (!still(s.id, "backups")) return;
-    fill(list, all.length ? all.map((b) => h("div", { className: "item" }, h("span", { className: "pic" }, icon("box")), h("div", { className: "grow" }, h("b", {}, when(b.at)), h("p", {}, `${b.auto ? "Automatic" : b.file.startsWith("before-change") ? "Before a change of version" : b.beforeRestore ? "Before going back" : "Made by you"}, ${size(b.size)}`)),
+    await bits.load(all);
+    if (!still(s.id, "backups")) return;
+    const drop = async (b) => { const token = await call("backup_delete", { id: s.id, file: b.file }); ui.reload?.(); undone("The backup is in the Recycle Bin.", async () => { await call("bring_back", { token }); if (still(s.id, "backups")) ui.reload?.(); }); };
+    fill(list, all.length ? all.map((b) => h("div", { className: "item" }, h("span", { className: "pic" }, icon("box")), h("div", { className: "grow" }, h("b", {}, when(b.at)), h("p", {}, `${b.auto ? "Automatic" : b.file.startsWith("before-change") ? "Before a change of version" : b.beforeRestore ? "Before going back" : "Made by you"}, ${size(b.size)}`)), bits.mark(b),
       h("button", { className: "btn slim", onclick: async (e) => {
         const el = e.currentTarget;
         if (isUp(now())) return oops("Stop the server first, then go back to this backup.");
         if (await ask("Go back to this backup?", `Everything returns to how it was on ${when(b.at)}. Kiln backs up what is there now first, so you can undo this.`, "Go back", "hot")) busy(el, "Going back…", async () => { await call("backup_restore", { id: s.id, file: b.file }); toast("You're back to that backup."); ui.reload?.(); });
-      } }, icon("redo"), "Go back to this"), h("button", { className: "btn sq bare", "aria-label": "Delete backup", title: "Move to the Recycle Bin", onclick: async (e) => { const el = e.currentTarget; if (await ask("Delete this backup?", "It moves to the Recycle Bin.", "Delete")) busy(el, null, async () => { await call("backup_delete", { id: s.id, file: b.file }); ui.reload?.(); }); } }, icon("bin")))) : h("p", { className: "blank" }, "No backups yet."));
+      } }, icon("redo"), "Go back to this"), h("button", { className: "btn sq bare", "aria-label": "Delete backup", title: "Move to the Recycle Bin", onclick: (e) => busy(e.currentTarget, null, () => drop(b)) }, icon("bin")))) : h("p", { className: "blank" }, "No backups yet."));
   };
   ui.reload();
 }
@@ -341,11 +286,7 @@ function tabSettings() {
       h("div", { className: "form" }, javaLike && h("label", { className: "field" }, "Extra Java options", h("input", { type: "text", className: "mono", value: st.javaFlags, placeholder: "-Dexample=true", spellcheck: false, oninput: (e) => start("javaFlags", e.target.value) })), h("label", { className: "field" }, "Extra server options", h("input", { type: "text", className: "mono", value: st.serverArgs, placeholder: k.family === "java" ? "--forceUpgrade" : "", spellcheck: false, oninput: (e) => start("serverArgs", e.target.value) }))),
       h("div", {}, flip("Start again after a crash", "Up to 3 times in 15 minutes.", st.afterCrash, (on) => start("afterCrash", on)), flip("Start when Kiln opens", "Turn on sign-in start in Kiln settings to make this fully automatic.", st.withKiln, (on) => start("withKiln", on)))),
     h("section", { className: "card row" }, h("span", { className: "chunk" }, block(s.kind)), h("div", { className: "grow" }, h("h2", {}, `${k.name}${["latest", "custom"].includes(s.version) ? "" : " " + s.version}`), h("p", { className: "soft" }, s.build || (k.own ? "Your own file" : "Software and version")), loads), !k.own && h("button", { className: "btn", onclick: () => changeSoftware(s, loads) }, "Change or update")),
-    h("section", { className: "card row" }, h("div", { className: "grow" }, h("h2", {}, "Delete this server"), h("p", { className: "soft" }, "It moves to the Recycle Bin. Its backups stay.")), h("button", { className: "btn bad", onclick: async (e) => {
-      const b = e.currentTarget;
-      if (isUp(now())) return oops("Stop the server first.");
-      if (await ask(`Delete ${s.name}?`, "The server and its world move to the Recycle Bin. Backups stay in Kiln's folder.", "Delete")) busy(b, null, async () => { await call("delete", { id: s.id }); guard.check = null; S.servers = S.servers.filter((x) => x.id !== s.id); toast(`${s.name} is in the Recycle Bin.`); go("home"); });
-    } }, icon("bin"), "Delete")), d.bar);
+    h("section", { className: "card row" }, h("div", { className: "grow" }, h("h2", {}, "Delete this server"), h("p", { className: "soft" }, "It moves to the Recycle Bin. Its backups stay.")), h("button", { className: "btn bad", onclick: (e) => busy(e.currentTarget, null, async () => { guard.check = null; await removeServer(s); }) }, icon("bin"), "Delete")), d.bar);
 }
 
 async function changeSoftware(s, box) {

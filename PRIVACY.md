@@ -11,10 +11,23 @@ Signing in is optional. It lets a server's host be sure who a friend is.
 - **What Kiln asks Google for:** your name, your email address, and the number Google uses for your account. Nothing else, such as your contacts, files or mail. Google's answer can also hold a link to your profile picture, which Kiln ignores.
 - **Where it goes:** from Google straight to the PC of the host whose page you signed in on. If you are the host, that is your own PC.
 - **What it is used for:** recognising you when you come back, showing the host who is asking to be let in, and showing them what you did on their servers.
-- **What is kept:** those three things, in one file on the host's PC, with the times you visited and what you did. Kiln doesn't keep the keys Google gives it, so it can't reach your Google account later.
+- **What is kept:** those three things, in one file on the host's PC, with the times you visited and what you did. Kiln doesn't keep the keys Google gives it for signing in.
 - **Who else gets it:** nobody. Kiln doesn't sell it, share it, use it for ads or use it to train AI.
 
 Kiln's use of information received from Google APIs follows the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
+
+## Google Drive backups
+
+This is separate from signing in, and off until you connect it.
+
+- **What Kiln asks Google for:** permission to add files to your Google Drive and to work with the files Kiln added (the `drive.file` permission), plus your email address. Google doesn't let Kiln see anything else in your Drive.
+- **What goes there:** copies of your server backups, and a copy of the server's mods, plugins and settings so it can be made again on another PC. Some plugins keep passwords in their settings, and those are copied too. The copies go straight from your PC to your own Google Drive.
+- **What is kept on your PC:** your email address, which backups were copied, and the key Google gives Kiln for this, encrypted with your Windows account.
+- **How to stop:** press **Disconnect** on the **Cloud backups** page. Kiln deletes its key and tells Google to cancel it. The copies stay in your Drive until you delete them there or in Kiln.
+
+## What Kiln remembers on your PC
+
+Kiln keeps a list of recent events, such as starts, crashes and players joining, and how long each player has played on your servers. Links you joined with are remembered so you can join again. When you open the Join page, Kiln looks at the clipboard once and uses the text only if it is a join link. None of this leaves your PC.
 
 ## Having it removed
 

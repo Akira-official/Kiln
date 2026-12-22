@@ -1,5 +1,6 @@
 // The page that makes a server. Everything is on one screen, and only the software matters.
 import { COVERS, S, agreeBox, go, guard, put } from "./app.js";
+import { beginGuide } from "./acts.js";
 import { $, busy, call, choose, fill, h, icon, memorySlider, oops, segment, size, toast } from "./kit.js";
 
 /** Kiln's own rendered blocks. None of them is a logo of the project it stands for. */
@@ -46,6 +47,8 @@ export function versionPicker(onset) {
 export function drawMake() {
   const idea = IDEAS[(Math.random() * IDEAS.length) | 0], all = Object.values(S.kinds).toSpliced(-1, 0, PACK);
   const spec = { name: "", kind: "vanilla", version: "", memoryMb: S.about.suggestedMb || 2048, seed: "", gamemode: "survival", difficulty: "easy", agreeEula: false, cover: COVERS[(Math.random() * 8) | 0], pack: "", packName: "", jar: null, folder: null, world: null };
+  const wish = S.wish || {}; S.wish = null;
+  Object.assign(spec, { world: wish.world || null, folder: wish.folder || null });
   const picked = () => (spec.kind === "pack" ? PACK : S.kinds[spec.kind]);
   const list = h("div", { className: "stack", style: { gap: "24px" } }), find = h("input", { type: "search", placeholder: "Search server types", "aria-label": "Search server types", style: { "max-width": "260px" }, oninput: () => draw() });
   let group = "";
@@ -73,6 +76,7 @@ export function drawMake() {
     if (id === "pack") drawPacks();
     else if (k.own) {
       const b = h("button", { type: "button", className: "btn", onclick: async () => { const [f] = await call("pick", { what: "jar" }).catch((e) => (oops(e), [])); if (f) { spec.jar = f; spec.version = "custom"; b.textContent = f.split(/[\\/]/).pop(); ready(); } } }, icon("file"), "Pick a .jar file");
+      if (wish.jar) { spec.jar = wish.jar; b.textContent = wish.jar.split(/[\\/]/).pop(); wish.jar = null; }
       spec.version = "custom";
       fill(source, h("div", { className: "field" }, "Server program", b, h("small", {}, "Only run files from makers you trust.")));
     } else { fill(source, h("label", { className: "field" }, "Version", versions.el, versions.again, k.builds && h("small", {}, "SpigotMC doesn't allow ready-made downloads, so Kiln builds it here. That takes 5 to 15 minutes."), k.id.startsWith("snapshot") || k.id.endsWith("preview") ? h("small", {}, "Test versions can damage worlds. Use a new one.") : null)); versions.load(id); }
@@ -124,15 +128,16 @@ export function drawMake() {
     guard.check = async () => (toast("Kiln is still making the server. Give it a moment."), false);
     const s = await busy(make, "Creating…", () => follow(bar, () => call("create", { spec: { ...spec, kind: spec.kind === "pack" ? "" : spec.kind, name: spec.name.trim() || idea } })));
     busyNow = false; guard.check = null;
-    if (s) { put(s); toast(`${s.name} is ready.`); go("server", s.id); }
+    if (s) { put(s); beginGuide(s.id); toast(`${s.name} is ready.`); go("server", s.id); }
   } },
     h("div", { className: "scroll" }, h("div", { className: "shot", style: { padding: 0, display: "block" } }, picture, h("div", { className: "grow" }, title, under)),
       h("div", {}, h("label", { className: "field" }, "Name", h("input", { type: "text", maxLength: 40, placeholder: idea, oninput: (e) => { spec.name = e.target.value; paint(); } })), source, memorySlider(S.about.totalMb, spec.memoryMb, (v) => (spec.memoryMb = v)),
-        h("details", {}, h("summary", {}, icon("next"), "More choices"), h("div", {}, rules, bring("folder", "Use a server folder I have", "Its files are copied in. Pick the matching software and version above."), h("div", { className: "field" }, "Picture", covers))))),
+        h("details", { open: !!(spec.world || spec.folder) }, h("summary", {}, icon("next"), "More choices"), h("div", {}, rules, bring("folder", "Use a server folder I have", "Its files are copied in. Pick the matching software and version above."), h("div", { className: "field" }, "Picture", covers))))),
     h("div", { className: "foot" }, S.about.freeDisk < 3e9 && h("p", { className: "small", style: { color: "var(--warn)" } }, `Only ${size(S.about.freeDisk)} is free. A server needs about 1 GB to begin with.`), agree, bar, make));
   const tabs = segment([["", "All"], ...[...new Set(all.map((k) => k.group))].map((g) => [g, g])], "", (g) => { group = g; draw(); }, "Kinds of server");
   tabs.classList.add("chips");
   fill($("#main"), h("div", { className: "make" }, h("div", { className: "pickers" }, h("div", { className: "head" }, h("div", {}, h("h1", {}, "New server"), h("p", {}, "Choose what it runs. You can change the version or the software later.")), find), tabs, list), form));
-  draw(); pick("vanilla");
+  draw(); pick(wish.kind || "vanilla");
+  if (wish.kind) list.querySelector(".egg[aria-pressed=true]")?.scrollIntoView({ block: "nearest" });
 }
 export const picture2 = (url, title) => (url && url.startsWith("https://cdn.modrinth.com/") ? h("img", { src: url, alt: "", loading: "lazy" }) : h("span", { className: "pic", "aria-hidden": "true" }, (title || "?")[0].toUpperCase()));

@@ -54,8 +54,8 @@ pub fn rename(e: &Engine, id: &str, from: &str, to: &str) -> Res<()> {
     fs::rename(a, b).say("Could not rename it. If the server is on, stop it first")
 }
 
-pub fn delete(e: &Engine, id: &str, rel: &str) -> Res<()> {
-    trash::delete(inside(e, id, rel)?).say("Could not move it to the Recycle Bin. If the server is on, stop it first")
+pub fn delete(e: &Engine, id: &str, rel: &str) -> Res<String> {
+    crate::bin::put(e, inside(e, id, rel)?, "Could not move it to the Recycle Bin. If the server is on, stop it first")
 }
 
 /// Copy files or folders the user picked into the server. Nothing is replaced.
@@ -71,6 +71,13 @@ pub fn bring_in(e: &Engine, id: &str, rel: &str, from: &[PathBuf]) -> Res<()> {
         } else { fs::copy(f, target).say("Could not copy the file")?; }
     }
     Ok(())
+}
+
+/// What was dropped on the window: a jar, a world, a whole server or something else.
+pub fn look(p: &Path) -> &'static str {
+    let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if p.is_dir() { return if p.join("level.dat").is_file() { "world" } else if p.join("server.properties").is_file() { "server" } else { "folder" } }
+    match ext.as_str() { "jar" | "phar" => "jar", "zip" => if crate::backup::world_in(p).is_some() { "world" } else { "file" }, _ => "file" }
 }
 
 /// Unpack a .zip into a new folder beside it.

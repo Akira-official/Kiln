@@ -2,10 +2,13 @@
 //! backs up and changes servers, and reports what happens through one callback.
 pub mod addons;
 pub mod backup;
+pub mod bin;
 pub mod catalog;
 pub mod crossplay;
 pub mod discord;
 pub mod doctor;
+pub mod drive;
+pub mod feed;
 pub mod files;
 pub mod install;
 pub mod launch;

@@ -1,31 +1,19 @@
 // Friends: who may use these servers from elsewhere, and what each of them may do.
 import { S, drawRail } from "./app.js";
-import { $, ask, busy, call, copy, fill, h, icon, listen, oops, plural, segment, sheet, toast, when } from "./kit.js";
+import { codeSheet, connect } from "./cloud.js";
+import { $, ago, ask, busy, call, copy, face, fill, h, icon, listen, menu, plural, segment, sheet, toast } from "./kit.js";
 
 const ROLES = [["player", "Player", "Sees who is on and can start the server."], ["helper", "Helper", "Also stops it, reads the console, kicks and adds players."], ["manager", "Manager", "Also runs any command, so only for people you fully trust."], ["custom", "Custom", "Pick exactly what they can do."]];
 const RIGHTS = [["start", "Start"], ["stop", "Stop and restart"], ["players", "Kick players and add to the guest list"], ["console", "Read the console, with addresses hidden"], ["commands", "Run any command"]];
 export const peopleWaiting = () => S.people?.asks.length || 0;
 export const loadPeople = async () => { S.people = await call("people").catch(() => null); drawRail(); };
-const face = (name) => h("div", { className: "face", "aria-hidden": "true", style: { "--h": [...name].reduce((a, c) => (a * 31 + c.codePointAt(0)) % 360, 7) } }, [...name][0]?.toUpperCase() || "?");
 const names = (f) => (f.all ? "All servers" : f.servers.map((id) => S.servers.find((s) => s.id === id)?.name).filter(Boolean).join(", ") || "No servers yet");
 
-/** Google's sign-in for apps without their own web address: a code to type at google.com/device. */
 async function signIn() {
-  let on = true;
-  const t = await call("google_start").catch((e) => (oops(e), null));
-  if (!t) return;
-  const done = sheet("Sign in with Google", (end) => {
-    (async () => {
-      while (on) {
-        await new Promise((r) => setTimeout(r, t.every * 1000 + 300));
-        if (!on) return;
-        try { const v = await call("google_poll", { ticket: t.ticket }); if (!v.wait) { on = false; end(true); toast(`Signed in as ${v.name}.`); } } catch (e) { on = false; end(); oops(e); }
-      }
-    })();
-    return [h("p", {}, "Type this code at Google to finish. Kiln only learns your name and email address, and they stay on this PC."), h("div", { className: "code" }, t.code),
-      h("div", { className: "ends" }, h("button", { className: "btn", onclick: () => end() }, "Cancel"), h("button", { className: "btn", onclick: () => copy(t.code, "Code copied.") }, icon("copy"), "Copy code"), h("button", { className: "btn hot", onclick: () => call("open_link", { which: "google" }).catch(oops) }, "Open Google"))];
-  });
-  await done; on = false;
+  const v = await codeSheet("Sign in with Google", "Kiln only learns your name and email address, and they stay on this PC.", "google_start", "google_poll");
+  if (!v) return;
+  toast(`Signed in as ${v.name}.`);
+  if (S.drive?.available && !S.drive.on && (await ask("Keep backups in Google Drive too?", "Your worlds stay safe even if this PC breaks. Google asks once more, because this is a separate permission.", "Connect Drive", "hot"))) connect();
 }
 
 /** Add someone, change them, or answer a request. */
@@ -58,27 +46,35 @@ export async function drawPeople() {
   const ph = await call("phone").catch(() => null);
   if (S.page !== "people" || !S.people) return;
   S.phoneOn = !!ph?.on; S.phoneFixed = !!ph?.hostname; S.phoneAddress = ph || {};
-  fill($("#main"), h("div", { className: "page", id: "people", style: { "max-width": "860px" } })); paint();
+  fill($("#main"), h("div", { className: "page wide", id: "people" })); paint();
 }
 function paint() {
   const box = $("#people"), p = S.people;
   if (!box || !p) return;
   const me = p.me, page = p.page;
   const user = h("input", { type: "text", value: me.name, maxLength: 24, placeholder: "Pick a username", "aria-label": "Your username", spellcheck: false });
-  fill(box, h("div", { className: "head" }, h("div", {}, h("h1", {}, "Friends"), h("p", {}, "Let friends start and look after your servers from their phones. You decide what each one can do.")), h("button", { className: "btn hot", onclick: () => edit() }, icon("plus"), "Add a friend")),
-    !S.phoneOn && h("section", { className: "card row" }, h("div", { className: "grow" }, h("h2", {}, "The friends page is off"), h("p", { className: "soft" }, "Friends reach your servers through the same page as phone control. Nobody can get in until you turn it on.")), h("button", { className: "btn hot", onclick: (e) => busy(e.currentTarget, null, async () => { const a = S.phoneAddress; await call("phone_set", { on: true, hostname: a.hostname || "", token: null, port: a.bridgePort || 0 }); S.phoneOn = true; paint(); }) }, "Turn on")),
-    p.asks.length > 0 && h("section", { className: "card stack" }, h("h2", {}, "Waiting to be let in"), h("div", { className: "list" }, p.asks.map((a) => h("div", { className: "item" }, face(a.name), h("div", { className: "grow" }, h("b", {}, a.name), h("p", {}, a.email)), h("button", { className: "btn slim", onclick: (e) => busy(e.currentTarget, null, () => call("person_remove", { id: a.id })) }, "No"), h("button", { className: "btn hot slim", onclick: () => edit({ name: a.name, email: a.email }, a.id) }, "Let in"))))),
-    p.friends.length ? h("section", { className: "list" }, p.friends.map((f) => h("div", { className: "item" }, face(f.name), h("div", { className: "grow" }, h("b", {}, f.name), " ", h("span", { className: "badge" }, ROLES.find((r) => r[0] === f.role)?.[1] || "Custom"), h("p", { className: "cut" }, `${names(f)} · ${f.seen ? "Last here " + when(f.seen) : "Not been here yet"}`)),
-        f.link ? h("button", { className: "btn slim", disabled: !f.url, title: f.url ? "" : "Turn the friends page on first", onclick: () => copy(f.url, `${f.name}'s link copied. Send it only to them.`) }, icon("copy"), "Copy link") : h("span", { className: "small soft" }, f.email),
-        h("button", { className: "btn slim", onclick: () => edit(f) }, "Change"),
-        h("button", { className: "btn slim bare", onclick: async (e) => { const b = e.currentTarget; if (await ask(f.link ? "Make a new link?" : "Sign out their phones?", f.link ? `${f.name}'s old link stops working at once.` : `${f.name} has to sign in again.`, f.link ? "New link" : "Sign out", "hot")) busy(b, null, () => call("person_renew", { id: f.id })); } }, f.link ? "New link" : "Sign out"),
-        h("button", { className: "btn slim bare", onclick: async (e) => { const b = e.currentTarget; if (await ask(`Remove ${f.name}?`, "They are locked out at once.", "Remove")) busy(b, null, () => call("person_remove", { id: f.id })); } }, "Remove"))))
-      : h("section", { className: "card empty" }, h("h2", {}, "No friends yet"), h("p", { className: "soft" }, "Add one and pick a role. They can start the server even when you are not at your PC, as long as it is awake.")),
-    p.google && page && h("section", { className: "card row" }, h("div", { className: "grow" }, h("h2", {}, "Your friends page"), h("p", { className: "soft" }, "Friends sign in here with Google. Anyone you have not added has to ask first.", S.phoneFixed ? "" : " This address changes each time Kiln starts."), h("p", { className: "mono cut copyable" }, page)), h("button", { className: "btn", onclick: () => copy(page, "Address copied. It holds no secret, so you can post it.") }, icon("copy"), "Copy")),
-    h("section", { className: "card stack" }, h("div", { className: "row" }, me.name ? face(me.name) : null, h("div", { className: "grow" }, h("h2", {}, "You"), h("p", { className: "soft" }, me.google ? `Signed in with Google as ${me.email}.` : "Friends see this name on your invites.")), p.google && (me.google ? h("button", { className: "btn", onclick: (e) => busy(e.currentTarget, null, () => call("me_out")) }, "Sign out") : h("button", { className: "btn", onclick: (e) => busy(e.currentTarget, null, signIn) }, "Sign in with Google"))),
-      h("form", { className: "row", onsubmit: (e) => { e.preventDefault(); busy($("button", e.currentTarget), null, async () => { await call("me_set", { name: user.value }); toast("Saved."); }); } }, h("div", { className: "grow" }, user), h("button", { className: "btn" }, "Save name")),
-      h("p", { className: "small soft" }, "There is no Kiln account server. Your name and your friends list are one file on this PC.")),
-    p.deeds.length > 0 && h("section", { className: "card stack" }, h("h2", {}, "What happened"), h("ul", { className: "deeds" }, p.deeds.map((d) => h("li", {}, h("span", {}, h("b", {}, d.who), ` ${d.what}`, d.server ? ` on ${d.server}` : ""), h("time", {}, when(d.time)))))));
+  const turn = async (on) => { const a = S.phoneAddress; await call("phone_set", { on, hostname: a.hostname || "", token: null, port: a.bridgePort || 0 }); S.phoneOn = on; paint(); };
+  const more = (e, f) => menu(e, [f.name, f.link && f.url && ["Copy link", "copy", () => copy(f.url, `${f.name}'s link copied. Send it only to them.`)], ["Change", "pen", () => edit(f)],
+    [f.link ? "New link" : "Sign out their phones", "redo", async () => { if (await ask(f.link ? "Make a new link?" : "Sign out their phones?", f.link ? `${f.name}'s old link stops working at once.` : `${f.name} has to sign in again.`, f.link ? "New link" : "Sign out", "hot")) await call("person_renew", { id: f.id }); }], null,
+    ["Remove…", "bin", async () => { if (await ask(`Remove ${f.name}?`, "They are locked out at once.", "Remove")) await call("person_remove", { id: f.id }); }, { bad: true }]]);
+  const can = { player: ["start"], helper: ["start", "stop", "players", "console"], manager: RIGHTS.map((r) => r[0]) };
+  fill(box, h("section", { className: "stage" + (p.friends.length ? " low" : "") }, h("img", { src: "art/meadow.webp", alt: "", decoding: "sync", style: { "object-position": "50% 48%" } }), h("div", {}, h("h1", {}, p.friends.length ? "Friends" : "Run it together"), h("p", {}, "Let friends start and look after your servers from their phones, even when you're not at your PC. You decide what each one can do."),
+      h("div", { className: "row" }, h("button", { className: "btn hot big", onclick: () => edit() }, icon("plus"), "Add a friend"), S.phoneOn && p.google && page && h("button", { className: "btn big", onclick: () => copy(page, "Address copied. It holds no secret, so you can post it.") }, icon("copy"), "Copy friends page address")))),
+    h("div", { className: "cols" }, h("div", { className: "stack roomy" },
+      p.asks.length > 0 && h("section", { className: "stack" }, h("h2", {}, "Waiting to be let in"), h("div", { className: "list" }, p.asks.map((a) => h("div", { className: "item" }, face(a.name), h("div", { className: "grow" }, h("b", {}, a.name), h("p", {}, a.email)), h("button", { className: "btn slim", onclick: (e) => busy(e.currentTarget, null, () => call("person_remove", { id: a.id })) }, "No"), h("button", { className: "btn hot slim", onclick: () => edit({ name: a.name, email: a.email }, a.id) }, "Let in"))))),
+      p.friends.length > 0 && h("section", { className: "people" }, p.friends.map((f) => h("article", { className: "card friend", oncontextmenu: (e) => more(e, f) }, h("div", { className: "row" }, face(f.name), h("div", { className: "grow" }, h("h3", { className: "cut" }, f.name), h("p", { className: "small soft" }, ROLES.find((r) => r[0] === f.role)?.[1] || "Custom")), h("button", { className: "btn slim bare", "aria-label": `More for ${f.name}`, onclick: (e) => more(e, f) }, "More")),
+        h("p", { className: "small soft cut" }, names(f)), h("div", { className: "row foot" }, h("span", { className: "small soft grow" }, f.seen ? `Here ${ago(f.seen)}` : "Not been here yet"), f.link ? h("button", { className: "btn slim", disabled: !f.url, title: f.url ? "" : "Turn the friends page on first", onclick: () => copy(f.url, `${f.name}'s link copied. Send it only to them.`) }, icon("copy"), "Copy link") : h("span", { className: "small soft cut" }, f.email))))),
+      h("section", { className: "card stack" }, h("h2", {}, "What each role can do"), h("table", { className: "matrix" }, h("thead", {}, h("tr", {}, h("td", {}), ROLES.slice(0, 3).map((r) => h("th", { scope: "col" }, r[1])))), h("tbody", {}, h("tr", {}, h("th", { scope: "row" }, "See who is on"), [0, 1, 2].map(() => h("td", {}, icon("tick")))), RIGHTS.map(([k, t]) => h("tr", {}, h("th", { scope: "row" }, t), ROLES.slice(0, 3).map((r) => h("td", { "aria-label": can[r[0]].includes(k) ? "Yes" : "No" }, can[r[0]].includes(k) && icon("tick")))))))
+        , h("p", { className: "small soft" }, "Or pick Custom and choose one by one. Nobody here can reach your files, settings or backups, or delete anything."))),
+    h("aside", { className: "stack" },
+      h("section", { className: "card stack" }, h("div", { className: "row", style: { "flex-wrap": "nowrap" } }, h("div", { className: "grow" }, h("h2", {}, "Friends page"), h("p", { className: "small soft" }, S.phoneOn ? "On. Friends can get in." : "Off. Nobody can get in.")), h("input", { type: "checkbox", className: "switch", checked: S.phoneOn, "aria-label": "Friends page", onchange: (e) => { const on = e.target.checked; turn(on).catch((x) => { toast(x, true); paint(); }); } })),
+        S.phoneOn && p.google && page && h("p", { className: "mono cut copyable" }, page), h("p", { className: "small soft" }, "It is the same page as phone control, so turning it off locks your own phone out too.", S.phoneFixed || !S.phoneOn ? "" : " This address changes each time Kiln starts.")),
+      h("section", { className: "card stack" }, h("div", { className: "row" }, face(me.name || "?"), h("div", { className: "grow" }, h("h2", {}, "You"), h("p", { className: "small soft cut" }, me.google ? me.email : "Friends see this name on invites."))),
+        h("form", { className: "row", style: { "flex-wrap": "nowrap" }, onsubmit: (e) => { e.preventDefault(); busy($("button", e.currentTarget), null, async () => { await call("me_set", { name: user.value }); toast("Saved."); }); } }, user, h("button", { className: "btn" }, "Save")),
+        p.google && h("div", { className: "links" }, h("div", { className: "row" }, icon("people"), h("span", { className: "grow" }, "Google account"), me.google ? h("button", { className: "btn slim", onclick: (e) => busy(e.currentTarget, null, () => call("me_out")) }, "Sign out") : h("button", { className: "btn slim", onclick: (e) => busy(e.currentTarget, null, signIn) }, "Sign in")),
+          h("div", { className: "row" }, icon("cloud"), h("span", { className: "grow" }, "Google Drive backups"), S.drive?.on ? h("span", { className: "up1" }, icon("tick"), "On") : h("button", { className: "btn slim", onclick: (e) => busy(e.currentTarget, null, connect) }, "Connect"))),
+        h("p", { className: "small soft" }, "There is no Kiln account server. Your name and your friends list are one file on this PC.")),
+      h("section", { className: "card stack" }, h("h2", {}, "What friends did"), p.deeds.length ? h("ul", { className: "feed" }, p.deeds.slice(0, 12).map((d) => h("li", {}, h("span", { className: "grow" }, h("b", {}, d.who), ` ${d.what}`, d.server ? ` on ${d.server}` : ""), h("time", {}, ago(d.time))))) : h("p", { className: "small soft" }, "When a friend starts, stops or changes something, it shows here.")))));
 }
 listen("people", (e) => { S.people = e.payload; drawRail(); if (!$("#people")?.contains(document.activeElement) || document.activeElement.tagName !== "INPUT") paint(); });
 

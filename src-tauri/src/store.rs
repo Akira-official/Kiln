@@ -141,9 +141,13 @@ impl Store {
             .flatten()
             .filter_map(|e| self.get(&e.file_name().to_string_lossy()).ok())
             .collect();
-        all.sort_by_key(|s| s.created);
+        // The order they were dragged into; new ones come last.
+        let order: Vec<String> = fs::read(self.home.join("order.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        all.sort_by_key(|s| (order.iter().position(|o| *o == s.id).unwrap_or(usize::MAX), s.created));
         all
     }
+
+    pub fn set_order(&self, ids: &[String]) -> Res<()> { if ids.len() > 1000 { return Err("That is too many servers.".into()) } write_safely(&self.home.join("order.json"), &serde_json::to_vec(ids).say("Could not save")?) }
 
     pub fn get(&self, id: &str) -> Res<Server> {
         check_id(id)?;

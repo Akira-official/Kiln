@@ -30,18 +30,21 @@ Free, open source, no ads, no tracking and no account.
 | **Join links** | Friends join through a free Cloudflare tunnel, with no router settings. Use your own domain for a link that never changes. |
 | **Bedrock and Java together** | One switch sets up Geyser and Floodgate, so phones and consoles can join a Java server. |
 | **Mods for friends** | The join link sets up a friend's Minecraft: the right version, loader and mods, all from Modrinth. Their other worlds and mods are not touched. |
+| **Google Drive backups** | Kiln copies each new backup to your own Drive and checks it. On a new PC, bring back the whole server: world, mods and settings. |
 | **Friends and roles** | Friends start and look after your servers from their phones. Choose what each one can do, on which servers, and see who did what. |
 | **Phone control** | Scan a code to start, stop and use the console from anywhere. There is no app to install. |
 | **Discord posts** | Joins, crashes, online and offline, and the join link, in a channel you choose. |
 | **Crash doctor** | Says why a server crashed in plain words, and fixes common causes with one click. Every fix can be undone, and logs stay on your PC. |
 | **Plugins and mods** | Search Modrinth and install what fits your version. |
 | **Backups and schedules** | Back up, restart or run commands on a timer. Restoring saves the current world first. |
+| **Your look** | Light, dark and black themes, any accent colour, Ctrl+K search, drag and drop, and undo. |
 | **Files and settings** | Edit files in the app, change game rules with plain switches, set memory, Java and start options. |
 | **Automatic updates** | Signed, quiet, and never while a server is running unless you say so. |
 
 <table>
 <tr><td width="50%"><img src="docs/images/create.webp" alt="Choosing a server type"><br><b>Everything on one page</b></td><td width="50%"><img src="docs/images/servers.webp" alt="The list of servers"><br><b>All your servers at a glance</b></td></tr>
 <tr><td><img src="docs/images/network.webp" alt="Network settings"><br><b>Every way in, in one place</b></td><td><img src="docs/images/plugins.webp" alt="Searching for plugins"><br><b>Plugins that fit your version</b></td></tr>
+<tr><td><img src="docs/images/cloud.webp" alt="Copies of servers in Google Drive"><br><b>Copies in your own Google Drive</b></td><td><img src="docs/images/light.webp" alt="Kiln in its light theme"><br><b>Light, dark or black</b></td></tr>
 </table>
 
 <p align="center"><img src="docs/images/phone-servers.webp" alt="The list of servers on a phone" width="260"> &nbsp; <img src="docs/images/phone-console.webp" alt="A server's console on a phone" width="260"><br><b>The same servers, from your phone</b></p>
@@ -81,9 +84,10 @@ Free links change each time a server starts. With a domain on Cloudflare you can
 
 ## Privacy and safety
 
-- Kiln collects nothing. It goes online to list and download what you ask for, to keep Java safe, to look for its own updates, and for the links and Discord posts you turn on.
+- Kiln collects nothing. It goes online to list and download what you ask for, to keep Java safe, to look for its own updates, and for the links, Discord posts and Google Drive backups you turn on.
 - Updates are checked against a key built into the app. One that isn't signed by the publisher is thrown away.
-- Webhooks and tunnel tokens are encrypted with your Windows account.
+- Webhooks, tunnel tokens and the Google Drive key are encrypted with your Windows account.
+- With Google Drive connected, Kiln can only reach the files it put there. Copies include your server's settings, and some plugins keep passwords in theirs.
 - The phone link works like a password. **New link** locks out every old one. Phones can't touch files, settings or backups.
 - There is no account server ([privacy policy](PRIVACY.md)). Your friends list is one file on your PC. If you use Google sign-in, Google tells your PC a friend's name and email address, and nobody else.
 - A host can't send you programs. Your Kiln looks up every mod on Modrinth itself and downloads it from there.

@@ -1,6 +1,6 @@
 [package]
 name = "kiln"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "Host Minecraft servers on your own PC"
 license = "Apache-2.0"
@@ -31,11 +31,12 @@ trash = "5"
 rfd = { version = "0.15", default-features = false }
 getrandom = "0.3"
 qrcodegen = "1"
+tauri-winrt-notification = "0.7"
 minisign-verify = "0.2"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "process", "time", "sync", "macros"] }
 tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Console", "Win32_Security", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_Security", "Win32_Security_Cryptography"] }
 
 [profile.release]
 opt-level = "s"

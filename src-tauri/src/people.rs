@@ -92,10 +92,10 @@ fn google(home: &Path) -> Option<(String, String)> {
     Some((pick("clientId", option_env!("KILN_GOOGLE_ID"))?, pick("clientSecret", option_env!("KILN_GOOGLE_SECRET"))?))
 }
 
-struct Person { sub: String, email: String, name: String }
+pub(crate) struct Person { sub: String, pub email: String, name: String }
 /// The part of Google's answer that says who it is. It came from Google itself over TLS, so its signature adds nothing;
 /// whom it was made for and when it ends still have to be right.
-fn read_token(token: &str, client: &str, now: u64) -> Res<Person> {
+pub(crate) fn read_token(token: &str, client: &str, now: u64) -> Res<Person> {
     let bad = "Google's answer could not be read. Try again.";
     let v: Value = token.split('.').nth(1).and_then(unbase64).and_then(|b| serde_json::from_slice(&b).ok()).ok_or(bad)?;
     let t = |k: &str| v[k].as_str().unwrap_or("").to_string();
@@ -142,6 +142,7 @@ impl People {
         if let Some(d) = self.file.parent() { let _ = fs::create_dir_all(d); }
         write_safely(&self.file, &serde_json::to_vec_pretty(b).map_err(|x| x.to_string())?)
     }
+    pub fn client(&self) -> Option<(String, String)> { self.google.lock().unwrap().clone() }
     pub fn has_google(&self) -> bool { self.google.lock().unwrap().is_some() }
     pub fn host_name(&self) -> String { self.book.lock().unwrap().me.name.clone() }
 

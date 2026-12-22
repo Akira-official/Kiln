@@ -143,7 +143,7 @@ pub fn toggle(e: &Engine, id: &str, what: &str, file: &str) -> Res<()> {
     fs::rename(&p, to).say(HELD)
 }
 
-pub fn remove(e: &Engine, id: &str, what: &str, file: &str) -> Res<()> {
+pub fn remove(e: &Engine, id: &str, what: &str, file: &str) -> Res<String> {
     let _b = e.begin(id)?;
-    trash::delete(jar(e, id, what, file)?).say(HELD)
+    crate::bin::put(e, jar(e, id, what, file)?, HELD)
 }

@@ -35,7 +35,7 @@ impl Phase {
     pub fn is_up(self) -> bool { matches!(self, Phase::Starting | Phase::Running | Phase::Stopping | Phase::Left) }
 }
 
-const LOG_LINES: usize = 1500;
+const LOG_LINES: usize = 4000;
 
 pub struct Live {
     /// Every console line so far, also those no longer kept.
@@ -49,6 +49,8 @@ pub struct Live {
     asked_to_stop: AtomicBool,
     pub since: u64,
     cpu: Mutex<Option<(Instant, u64)>>,
+    /// Time, memory, processor and players, every two seconds for the last hour.
+    graph: Mutex<VecDeque<(u64, u32, Option<u8>, u16)>>,
 }
 
 pub struct Engine {
@@ -63,6 +65,10 @@ pub struct Engine {
     closing: AtomicBool,
     sink: Box<dyn Fn(&str, Value) + Send + Sync>,
     pub people: crate::people::People,
+    pub feed: crate::feed::Feed,
+    pub drive: crate::drive::Drive,
+    /// Deleted things that can still come back.
+    pub binned: Mutex<HashMap<String, (PathBuf, u64)>>,
     /// Tests run a stand-in program instead of Java.
     pub java_override: Option<PathBuf>,
 }
@@ -124,7 +130,7 @@ fn check_memory(mb: u32) -> Res<()> {
 
 impl Engine {
     pub fn new(home: PathBuf, sink: Box<dyn Fn(&str, Value) + Send + Sync>) -> Arc<Self> {
-        Arc::new(Engine { people: crate::people::People::open(&home), store: Store { home }, live: Default::default(), busy: Default::default(), tunnels: Default::default(), crashes: Default::default(), seen: Default::default(), joined: Default::default(), closing: AtomicBool::new(false), sink, java_override: None })
+        Arc::new(Engine { people: crate::people::People::open(&home), feed: crate::feed::Feed::open(&home), drive: crate::drive::Drive::open(&home), binned: Default::default(), store: Store { home }, live: Default::default(), busy: Default::default(), tunnels: Default::default(), crashes: Default::default(), seen: Default::default(), joined: Default::default(), closing: AtomicBool::new(false), sink, java_override: None })
     }
 
     pub fn emit(&self, name: &str, v: Value) { (self.sink)(name, v) }
@@ -152,7 +158,7 @@ impl Engine {
 
     /// A reason to stay in the tray when the window closes.
     pub fn has_work(&self) -> bool {
-        self.any_up() || phone::settings(self).on || !self.joined.lock().unwrap().is_empty() || self.store.list().iter().any(|s| s.tasks.iter().any(|t| t.on && matches!(t.action.as_str(), "start" | "backup")))
+        self.any_up() || self.drive.busy() || phone::settings(self).on || !self.joined.lock().unwrap().is_empty() || self.store.list().iter().any(|s| s.tasks.iter().any(|t| t.on && matches!(t.action.as_str(), "start" | "backup")))
     }
 
     pub fn view(&self, s: &Server) -> Value {
@@ -162,6 +168,8 @@ impl Engine {
         v["players"] = json!(live.as_ref().map(|l| l.players.lock().unwrap().clone()).unwrap_or_default());
         v["since"] = json!(live.map(|l| l.since).unwrap_or(0));
         v["maxPlayers"] = json!(store::prop(&self.store.dir(&s.id), "max-players").and_then(|p| p.parse::<u32>().ok()).unwrap_or(20));
+        v["lastStart"] = json!(self.feed.last_start(&s.id));
+        v["lastBackup"] = json!(backup::newest(&self.store.backups(&s.id)));
         v["agreed"] = json!(!s.kind.needs_eula() || agreed(&self.store.dir(&s.id)));
         v["javaChoices"] = json!(java_choices(s));
         // The Cloudflare token stays in the core. The page only learns whether there is one.
@@ -332,15 +340,15 @@ impl Engine {
     }
 
     /// To the Recycle Bin, never gone for good. Backups are left alone.
-    pub fn delete(&self, id: &str) -> Res<()> {
+    pub fn delete(&self, id: &str) -> Res<String> {
         let _b = self.begin(id)?;
         self.store.get(id)?;
         self.must_be_stopped(id)?;
-        trash::delete(self.store.dir(id)).say("Could not move the server to the Recycle Bin")?;
+        let token = crate::bin::put(self, self.store.dir(id), "Could not move the server to the Recycle Bin")?;
         self.live.lock().unwrap().remove(id);
         crate::doctor::forget(self, id);
         self.people.forget_server(id);
-        Ok(())
+        Ok(token)
     }
 
     pub fn agree_eula(&self, id: &str) -> Res<()> {
@@ -377,7 +385,7 @@ impl Engine {
         let (out, err, stdin) = (child.stdout.take().unwrap(), child.stderr.take().unwrap(), child.stdin.take());
         let live = Arc::new(Live {
             child: Mutex::new(child), stdin: Mutex::new(stdin), phase: Mutex::new(Phase::Starting), log: Default::default(),
-            players: Default::default(), saves: AtomicU64::new(0), lines: AtomicU64::new(0), asked_to_stop: AtomicBool::new(false), since: now(), cpu: Mutex::new(None),
+            players: Default::default(), saves: AtomicU64::new(0), lines: AtomicU64::new(0), asked_to_stop: AtomicBool::new(false), since: now(), cpu: Mutex::new(None), graph: Default::default(),
         });
         self.live.lock().unwrap().insert(id.into(), live.clone());
         self.changed(id);
@@ -406,7 +414,15 @@ impl Engine {
                 thread::sleep(Duration::from_millis(40));
                 lines.extend(rx.try_iter().take(400));
                 let mut changed = false;
+                let was = live.players.lock().unwrap().clone();
                 for l in &lines { changed |= live.read(kind, l) }
+                if changed {
+                    let is = live.players.lock().unwrap().clone();
+                    let name = me.store.get(&id).map(|s| s.name).unwrap_or_default();
+                    for p in is.difference(&was) { me.feed.came(&id, &name, p); me.emit("tell", json!({ "kind": "joins", "id": id, "title": format!("{p} joined {name}"), "text": if is.len() == 1 { "They are the only one on.".into() } else { format!("{} players are on now.", is.len()) } })) }
+                    for p in was.difference(&is) { me.feed.went(&id, &name, p) }
+                    if is != was { me.emit("feed", json!({})) }
+                }
                 me.emit("console", json!({ "id": id, "lines": lines }));
                 let mut log = live.log.lock().unwrap();
                 live.lines.fetch_add(lines.len() as u64, SeqCst);
@@ -414,7 +430,7 @@ impl Engine {
                 let extra = log.len().saturating_sub(LOG_LINES);
                 log.drain(..extra);
                 drop(log);
-                if !ready && *live.phase.lock().unwrap() == Phase::Running { ready = true; crate::doctor::is_up(&me, &id) }
+                if !ready && *live.phase.lock().unwrap() == Phase::Running { ready = true; crate::doctor::is_up(&me, &id); if let Ok(s) = me.store.get(&id) { me.feed.add(&id, &s.name, "started", ""); me.emit("feed", json!({})) } }
                 if changed { me.changed(&id) }
             }
             let code = loop {
@@ -439,7 +455,11 @@ impl Engine {
             } else if ready { crate::doctor::went_well(&me, &id) }
             *live.phase.lock().unwrap() = if calm { Phase::Stopped } else { Phase::Crashed };
             me.changed(&id);
+            me.feed.all_went(&id);
             let Ok(s) = me.store.get(&id) else { return };
+            me.feed.add(&id, &s.name, if calm { "stopped" } else { "crashed" }, "");
+            me.emit("feed", json!({}));
+            if !calm { me.emit("tell", json!({ "kind": "crashes", "id": id, "title": format!("{} crashed", s.name), "text": match crate::doctor::sure_why(&me, &id) { Some(w) => format!("{w}. Open Kiln to fix it."), None => "Open Kiln to see why.".into() } })) }
             // These kinds cannot hold their world still while running, so copy it now.
             if calm && !s.kind.can_hold_saves() && s.kind.egg().family != Family::Proxy && s.backup_hours > 0 && !me.closing.load(SeqCst)
                 && now().saturating_sub(backup::newest(&me.store.backups(&id))) >= s.backup_hours as u64 * 3600 { tasks::automatic(&me, &s) }
@@ -621,8 +641,35 @@ impl Engine {
         self.live(id).map(|l| l.log.lock().unwrap().iter().cloned().collect()).unwrap_or_default()
     }
 
+    /// Read every running server once. Kept small, so a day in the tray costs nothing.
+    pub fn sample(&self) {
+        let up: Vec<Arc<Live>> = self.live.lock().unwrap().values().filter(|l| l.phase.lock().unwrap().is_up()).cloned().collect();
+        for l in up { l.sample() }
+    }
+    pub fn watch_stats(self: Arc<Self>) { loop { thread::sleep(Duration::from_secs(2)); self.sample() } }
+    /// The last stretch of a server's graph, thinned out to what fits on screen.
+    pub fn graph(&self, id: &str, secs: u64) -> Vec<Value> {
+        let Some(l) = self.live(id).filter(|l| l.phase.lock().unwrap().is_up()) else { return vec![] };
+        let (g, from) = (l.graph.lock().unwrap(), now().saturating_sub(secs));
+        let part: Vec<_> = g.iter().filter(|p| p.0 >= from).copied().collect();
+        let n = part.len().div_ceil(150).max(1);
+        part.rchunks(n).rev().map(|c| {
+            let (cpu, k) = c.iter().filter_map(|p| p.2).fold((0u32, 0u32), |a, x| (a.0 + x as u32, a.1 + 1));
+            json!({ "t": c[c.len() - 1].0, "memoryMb": c.iter().map(|p| p.1 as u64).sum::<u64>() / c.len() as u64, "cpu": (k > 0).then(|| cpu / k.max(1)), "players": c.iter().map(|p| p.3).max() })
+        }).collect()
+    }
     pub fn stats(&self, id: &str) -> Value {
         let Some(l) = self.live(id).filter(|l| l.phase.lock().unwrap().is_up()) else { return Value::Null };
+        if l.graph.lock().unwrap().back().is_none_or(|p| now().saturating_sub(p.0) > 5) { l.sample() }
+        let p = *l.graph.lock().unwrap().back().unwrap();
+        json!({ "memoryMb": p.1, "cpu": p.2 })
+    }
+
+}
+
+impl Live {
+    fn sample(&self) {
+        let l = self;
         let (mem, cpu) = usage(l.child.lock().unwrap().as_raw_handle() as _);
         let mut last = l.cpu.lock().unwrap();
         let t = Instant::now();
@@ -631,12 +678,11 @@ impl Engine {
             cpu.saturating_sub(c0) as f64 / 1e7 / (t - t0).as_secs_f64().max(0.05) / cores * 100.0
         });
         *last = Some((t, cpu));
-        json!({ "memoryMb": mem >> 20, "cpu": pct.map(|p| p.min(100.0).round()) })
+        drop(last);
+        let mut g = l.graph.lock().unwrap();
+        g.push_back((now(), (mem >> 20) as u32, pct.map(|p| p.min(100.0).round() as u8), l.players.lock().unwrap().len() as u16));
+        if g.len() > 1800 { g.pop_front(); }
     }
-
-}
-
-impl Live {
     /// Learn from one console line. True when something on screen should change.
     fn read(&self, kind: Kind, line: &str) -> bool {
         match hear(kind, line) {

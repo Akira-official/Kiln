@@ -1,11 +1,17 @@
-import { $, ask, busy, call, copy, fill, flip, frame, gb, h, icon, listen, oops, plural, sheet, size, toast } from "./kit.js";
+import { $, ask, busy, call, copy, enter, fill, flip, frame, gb, glide, h, icon, listen, oops, plural, sheet, size, sortable, toast } from "./kit.js";
+import { drawGuide, openFind, serverMenu } from "./acts.js";
+import { drawCloud, loadDrive } from "./cloud.js";
+import { drawHome as home, homeSide } from "./home.js";
+import { drawJoin } from "./join.js";
+import { bellCard, look, lookCard, tint } from "./look.js";
 import { drawMake, onProgress } from "./make.js";
 import { drawDoctor } from "./doctor.js";
-import { drawPeople, loadPeople, peopleWaiting, readyMods } from "./people.js";
+import { drawPeople, loadPeople, peopleWaiting } from "./people.js";
 import { drawPhone, loadUpdate, showUpdate, updateCard, updateWaiting } from "./extras.js";
-import { TABS, addLines, drawTab, onServer } from "./tabs.js";
+import { addLines } from "./console.js";
+import { TABS, drawTab, onServer } from "./tabs.js";
 
-export const S = { servers: [], kinds: {}, about: {}, page: "home", open: null, tab: "console", graph: {} };
+export const S = { servers: [], kinds: {}, about: {}, page: "home", open: null, tab: "console", graph: {}, span: 300 };
 export const now = () => S.servers.find((s) => s.id === S.open);
 export const isUp = (s) => ["starting", "running", "stopping", "left"].includes(s.phase);
 export const kindOf = (s) => S.kinds[s.kind] || { name: s.kind, addons: [] };
@@ -22,24 +28,35 @@ export function cover(s, small, props) {
   else el.src = `art/${pick}${small ? "-s" : ""}.webp`;
   return el;
 }
+S.thumb = (s) => cover(s, true).src;
 export const forgetCover = (id) => delete own[id];
 
 // ---- side ------------------------------------------------------------------
 
-const state = (s) => h("span", { className: "state " + s.phase }, h("i", { className: "dot" }), s.phase === "running" && s.players.length ? `${plural(s.players.length, "player")} on` : WORDS[s.phase]);
+export const state = (s) => h("span", { className: "state " + s.phase }, h("i", { className: "dot" }), s.phase === "running" && s.players.length ? `${plural(s.players.length, "player")} on` : WORDS[s.phase]);
+
+let railAt = "";
+/** Remember the order the servers were dragged into. */
+const reorder = (kids) => { const ids = kids[0] instanceof Element ? kids.map((k) => k.dataset.id) : kids; S.servers.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); drawRail(); if (S.page === "home") drawHome(); call("order_set", { ids }).catch(oops); };
+const hold = (on) => { S.hold = on; if (!on && S.missed) { S.missed = false; drawRail(); if (S.page === "home") drawHome(); } };
 
 export function drawRail() {
+  if (S.hold) return void (S.missed = true);
   const nav = (page, ic, text) => h("button", { className: "nav", "aria-current": String(S.page === page), onclick: () => go(page) }, icon(ic), text);
   const top = $("#rail ul")?.scrollTop;
   fill($("#rail"),
     h("button", { className: "btn hot", onclick: () => go("make") }, icon("plus"), "New server"),
-    nav("home", "home", "All servers"), nav("join", "link", "Join with a link"), nav("people", "people", peopleWaiting() ? `Friends (${peopleWaiting()} waiting)` : "Friends"), nav("phone", "phone", "Phone control"),
+    h("button", { className: "seek", onclick: openFind }, icon("find"), "Search", h("kbd", {}, "Ctrl K")),
+    nav("home", "home", "All servers"), nav("join", "link", "Join with a link"), nav("people", "people", peopleWaiting() ? `Friends (${peopleWaiting()} waiting)` : "Friends"), nav("phone", "phone", "Phone control"), nav("cloud", "cloud", "Cloud backups"),
     h("h2", {}, "Your servers"),
-    h("ul", {}, S.servers.length ? S.servers.map((s) => h("li", {}, h("button", { className: `srv ${s.phase} ${isUp(s) ? "" : "off"}`, "aria-current": String(S.page === "server" && s.id === S.open), onclick: () => go("server", s.id) },
-      cover(s, true, { className: "thumb" }), h("span", { className: "grow" }, h("b", { className: "cut" }, s.name), h("small", {}, h("i", { className: "dot" }), s.phase === "running" && s.players.length ? `${plural(s.players.length, "player")} on` : WORDS[s.phase]))))) : h("li", { className: "small soft", style: { padding: "4px 10px" } }, "Nothing here yet.")),
+    S.servers.length ? sortable(h("ul", {}, S.servers.map((s) => h("li", { "data-id": s.id, oncontextmenu: (e) => serverMenu(e, s) }, h("button", { className: `srv ${s.phase} ${isUp(s) ? "" : "off"}`, "aria-current": String(S.page === "server" && s.id === S.open), onclick: () => go("server", s.id) },
+      cover(s, true, { className: "thumb" }), h("span", { className: "grow" }, h("b", { className: "cut" }, s.name), h("small", {}, h("i", { className: "dot" }), s.phase === "running" && s.players.length ? `${plural(s.players.length, "player")} on` : WORDS[s.phase])))))), hold, reorder) : h("ul", {}, h("li", { className: "small soft", style: { padding: "4px 10px" } }, "Nothing here yet.")),
     updateWaiting() && h("button", { className: "nav news", onclick: showUpdate }, icon("down"), h("span", { className: "grow cut" }, S.update.state === "downloading" ? `Updating, ${S.update.percent}%` : `Update to ${S.update.version}`)),
     nav("settings", "gear", "Kiln settings"));
   if (top) $("#rail ul").scrollTop = top;
+  const at = S.page + S.open, el = $("#rail [aria-current=true]");
+  if (at === railAt) el?.prepend(h("i", { className: "glider" })); else glide(el, "rail");
+  railAt = at;
 }
 
 /** Set by a page that holds unsaved work; asks before leaving it. */
@@ -48,14 +65,32 @@ export async function go(page, id) {
   if (guard.check && !(await guard.check())) return;
   guard.check = null;
   if (id && id !== S.open) S.tab = "console";
-  S.page = page; S.open = id || null;
-  drawRail(); drawMain();
+  const was = S.page, wasId = S.open, main = $("#main");
+  const change = () => { S.page = page; S.open = id || null; drawRail(); return drawMain(); };
+  const opens = page === "server" && was === "home", shuts = page === "home" && was === "server";
+  if ((opens || shuts) && document.startViewTransition && !look.still()) {
+    // A card grows into its server, and shrinks back into its place.
+    const tile = (id) => $(`.tile[data-id="${CSS.escape(id)}"] .pict`), from = opens ? tile(id) : ui.pict;
+    let to;
+    if (from) from.style.viewTransitionName = "pict";
+    const t = document.startViewTransition(async () => {
+      if (from) from.style.viewTransitionName = "";
+      await change();
+      to = opens ? ui.pict : tile(wasId);
+      if (to) { to.style.viewTransitionName = "pict"; await Promise.race([to.decode().catch(() => {}), new Promise((r) => setTimeout(r, 80))]); }
+    });
+    t.ready.catch(() => {}); t.finished.catch(() => {}).finally(() => { if (to) to.style.viewTransitionName = ""; });
+    return t.updateCallbackDone.catch(() => {});
+  }
+  const order = ["home", "join", "people", "phone", "cloud", "make", "server", "settings"], way = order.indexOf(page) < order.indexOf(was) ? -1 : 1;
+  await change();
+  if (was !== page || wasId !== S.open) enter(main.firstElementChild, 0, 16 * way);
 }
 export function drawMain() {
   clearInterval(S.timer);
   if (S.page === "server" && !now()) S.page = "home";
   $("#main").scrollTop = 0;
-  ({ home: drawHome, make: drawMake, join: drawJoin, phone: drawPhone, people: drawPeople, settings: drawSettings, server: drawServer })[S.page]();
+  return { home: drawHome, make: drawMake, join: drawJoin, phone: drawPhone, people: drawPeople, cloud: drawCloud, settings: drawSettings, server: drawServer }[S.page]();
 }
 
 // ---- starting and stopping ----------------------------------------------------
@@ -83,16 +118,7 @@ export function powerButton(s, slim) {
 
 // ---- all servers -------------------------------------------------------------
 
-function drawHome() {
-  if (!S.servers.length) return fill($("#main"), h("section", { className: "welcome" }, h("img", { src: "art/night.webp", alt: "" }), h("h1", {}, "Your own Minecraft server, on this PC"),
-    h("p", {}, "Pick what to run and give it a name. Kiln downloads everything it needs, including the right Java."), h("div", { className: "row" }, h("button", { className: "btn hot big", onclick: () => go("make") }, icon("plus"), "Create a server"), h("button", { className: "btn big", onclick: () => go("join") }, icon("link"), "Join with a link"))));
-  const up = S.servers.filter(isUp).length;
-  fill($("#main"), h("div", { className: "page" },
-    h("div", { className: "head" }, h("div", {}, h("h1", {}, "All servers"), h("p", {}, `${up ? `${up} of ${S.servers.length} running.` : "All off."} ${up ? "They keep running in the tray when you close this window." : ""}`))),
-    h("div", { className: "shelf" }, S.servers.map((s) => h("article", { className: "tile" },
-      h("button", { className: "face", "aria-label": `Open ${s.name}`, onclick: () => go("server", s.id) }, cover(s, true, { className: "pict" + (isUp(s) ? "" : " off") }), h("div", { className: "under" }, h("b", { className: "cut" }, s.name), h("span", { className: "small soft cut" }, `${kindOf(s).name} ${s.version === "latest" || s.version === "custom" ? "" : s.version}`), state(s))),
-      powerButton(s, true))))));
-}
+function drawHome() { if (S.hold) S.missed = true; else home(hold, reorder); }
 
 // ---- one server --------------------------------------------------------------
 
@@ -103,13 +129,14 @@ function drawServer() {
   ui.pict = cover(s, false, { className: isUp(s) ? "" : "off" });
   ui.sign = h("div", { className: "row", style: { flex: 1, "justify-content": "space-between", "align-items": "end" } });
   ui.hero = h("section", { className: "hero" }, ui.pict, ui.sign);
-  ui.body = h("div", { role: "tabpanel", style: { "min-height": 0 } }); ui.doc = h("div", { role: "status", hidden: true });
+  ui.body = h("div", { role: "tabpanel", style: { "min-height": 0 } }); ui.doc = h("div", { role: "status", hidden: true }); ui.guide = h("div", { hidden: true });
   const pick = async (b, k) => {
     if (guard.check && !(await guard.check())) return;
-    guard.check = null; S.tab = k;
+    const way = Math.sign([...bar.children].indexOf(b) - [...bar.children].findIndex((x) => x.getAttribute("aria-selected") === "true"));
+    guard.check = null; S.tab = k; glide(b, bar);
     for (const x of bar.children) { x.setAttribute("aria-selected", String(x === b)); x.tabIndex = x === b ? 0 : -1; }
     b.scrollIntoView({ inline: "nearest", block: "nearest" });
-    show();
+    show(); if (way) enter(ui.body, 22 * way, 0);
   };
   const bar = h("div", { className: "tabs", role: "tablist", onkeydown: (e) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
@@ -117,16 +144,18 @@ function drawServer() {
     const all = [...bar.children], next = all[(all.indexOf(document.activeElement) + step + all.length) % all.length];
     next.focus(); next.click();
   } }, tabs.map(([k, t]) => h("button", { role: "tab", "aria-selected": String(k === S.tab), tabIndex: k === S.tab ? 0 : -1, onclick: (e) => pick(e.currentTarget, k) }, t)));
-  const box = h("div", { className: "server" }, ui.hero, bar, ui.doc, ui.body);
+  const box = h("div", { className: "server" }, ui.hero, bar, ui.doc, ui.guide, ui.body);
+  tint(box, ui.pict, s.cover === "own" ? "own" : ui.pict.getAttribute("src"));
+  ui.hero.oncontextmenu = (e) => serverMenu(e, now());
   const show = () => { box.classList.toggle("fit", S.tab === "console" || S.tab === "files"); $("#main").scrollTop = 0; drawTab(); };
-  fill($("#main"), box);
+  fill($("#main"), box); $("[aria-selected=true]", bar).prepend(h("i", { className: "glider" }));
   drawHero(); show(); measure();
   S.timer = setInterval(measure, 2000);
 }
 
 export function drawHero() {
   const s = now(), k = kindOf(s);
-  drawDoctor(ui.doc);
+  drawDoctor(ui.doc); drawGuide(ui.guide);
   ui.pict.classList.toggle("off", !isUp(s));
   const old = $("h1", ui.sign);
   fill(ui.sign,
@@ -137,42 +166,13 @@ export function drawHero() {
     s.phase === "running" && h("button", { className: "btn big", onclick: (e) => busy(e.currentTarget, null, () => call("restart", { id: s.id })) }, icon("redo"), "Restart"), powerButton(s)));
 }
 
-async function measure() {
+export async function measure() {
   const s = now();
   if (!s || document.hidden) return;
   if (s.phase === "left") { const f = (await call("servers").catch(() => [])).find((x) => x.id === s.id); if (f && f.phase !== "left") put(f); return; }
-  const v = await call("stats", { id: s.id }).catch(() => null);
-  const g = (S.graph[s.id] ||= []);
-  if (v) { g.push(v); if (g.length > 60) g.shift(); } else g.length = 0;
-  if (now()?.id === s.id) ui.gauges?.(v, g);
-}
-
-// ---- joining someone else ------------------------------------------------------
-
-async function drawJoin() {
-  const list = h("div", { className: "list" });
-  const show = (all) => { list.hidden = !all.length; fill(list, all.map((j) => h("div", { className: "item" }, h("div", { className: "pic" }, icon("link")),
-    h("div", { className: "grow" }, h("p", {}, "In Minecraft, choose Multiplayer, Direct Connection, and join"), h("b", { className: "copyable" }, `127.0.0.1:${j.port}`), h("p", { className: "cut" }, j.link.replace(/[^/]+$/, "…"))),
-    h("button", { className: "btn slim", onclick: () => copy(`127.0.0.1:${j.port}`, "Address copied.") }, icon("copy"), "Copy"), h("button", { className: "btn slim", onclick: () => call("join_close", { port: j.port }).then(show, oops) }, "Disconnect")))); };
-  const hint = h("p", { role: "status" });
-  const link = h("input", { type: "text", placeholder: "Paste the link here", "aria-label": "Join link", spellcheck: false, autocomplete: "off" });
-  fill($("#main"), h("div", { className: "page", style: { "max-width": "860px" } },
-    h("div", { className: "head" }, h("div", {}, h("h1", {}, "Join with a link"), h("p", {}, "Paste the link a friend sent you. If their server has mods, Kiln sets those up too."))),
-    h("form", { className: "row", onsubmit: async (e) => {
-      e.preventDefault();
-      if (!link.value.trim()) return link.focus();
-      const text = link.value, btn = $("button", e.currentTarget);
-      const all = await busy(btn, "Connecting…", () => call("join_open", { link: text }));
-      if (!all) return;
-      link.value = ""; show(all); S.profile = "";
-      const port = all[all.length - 1].port, need = await busy(btn, "Checking mods…", () => call("join_look", { link: text }));
-      if (need?.game) fill(hint, `Use Minecraft ${need.game}.`);
-      await readyMods(text, need, port);
-      if (S.profile || (need?.loader && need.state === "ready")) fill(hint, h("b", {}, "Now: "), `restart the Minecraft Launcher, pick "${S.profile || need.name + " (Kiln)"}", press Play, then join ${need.name} from Multiplayer. If it isn't listed, use Direct Connection with the address above.`);
-      else toast("Connected. Join from Minecraft with the address below.");
-    } }, h("div", { className: "grow" }, link), h("button", { className: "btn hot" }, "Connect")),
-    list, hint, h("p", { className: "small soft" }, "Keep Kiln running while you play. These links work with Kiln and with the TunnelCraft mod.")));
-  show(await call("join_list").catch(() => []));
+  if (S.tab !== "console") return;
+  const g = await call("graph", { id: s.id, secs: S.span }).catch(() => null);
+  if (now()?.id === s.id) ui.gauges?.(g?.at(-1) || null, g || []);
 }
 
 // ---- Kiln's own settings -----------------------------------------------------------
@@ -181,15 +181,22 @@ async function drawSettings() {
   const a = (S.about = await call("about"));
   if (S.page !== "settings") return;
   const fact = (t, v, b) => h("div", { className: "item" }, h("div", { className: "grow" }, h("b", {}, t), h("p", { className: "copyable" }, v)), b);
-  fill($("#main"), h("div", { className: "page", style: { "max-width": "860px" } }, h("h1", {}, "Kiln settings"),
-    h("section", { className: "card", style: { "padding-block": "4px" } }, flip("Open Kiln when I sign in to Windows", "It stays in the tray, so schedules and servers set to start with Kiln can run.", a.atLogin, (on, el) => call("set_at_login", { on }).catch((e) => { el.checked = !on; oops(e); }))),
-    updateCard(),
-    h("section", { className: "list" }, fact("Where everything is kept", a.home, h("button", { className: "btn slim", onclick: () => call("open_link", { which: "home" }).catch(oops) }, icon("folder"), "Open")), fact("Free space there", size(a.freeDisk)), a.javas.length > 0 && fact("Java", a.javas.map((j) => (j.waiting ? `${j.release || j.major} (update goes in when its servers restart)` : j.release || `${j.major}, checking for a newer one`)).join(", ") + ". Kiln keeps it up to date by itself."), fact("This PC's memory", `${gb(Math.round(a.totalMb / 1024) * 1024)}, ${gb(a.freeMb)} free now`), fact("Version", a.version)),
-    h("section", { className: "card stack" }, h("h2", {}, "About Kiln"),
-      h("p", { className: "soft" }, "Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft. The pictures in Kiln were made for it and contain nothing from the game."),
-      h("p", { className: "soft" }, "Kiln does not track you and shows no ads. It goes online to list and download what you ask for, to keep Java safe, to look for its own updates unless you turn that off, and for the links and Discord posts you turn on."),
+  const part = (id, title, ...kids) => h("section", { className: "part", id: "set-" + id }, title && h("h2", {}, title), kids);
+  const PARTS = [["general", "General", "gear"], ["look", "Look and feel", "look"], ["bell", "Notifications", "bell"], ["updates", "Updates", "down"], ["keys", "Shortcuts", "term"], ["pc", "Storage and Java", "folder"], ["about", "About", "file"]];
+  const keys = [["Ctrl K", "Search everything"], ["Ctrl N", "New server"], ["Ctrl 1 to 9", "Open a server from the side"], ["Ctrl ,", "These settings"], ["Ctrl Z", "Undo the last delete"], ["/", "In search: send a command to the open server"]];
+  const side = h("nav", { className: "jump", "aria-label": "Settings" }, PARTS.map(([id, t, i], n) => h("button", { className: "nav", "aria-current": String(!n), onclick: (e) => { mark(e.currentTarget); $("#set-" + id).scrollIntoView({ block: "start", behavior: look.still() ? "auto" : "smooth" }); } }, icon(i), t)));
+  const mark = (b) => { if (b.getAttribute("aria-current") === "true") return; for (const x of side.children) x.setAttribute("aria-current", String(x === b)); glide(b, side); };
+  fill($("#main"), h("div", { className: "page wide" }, h("h1", {}, "Settings"), h("div", { className: "setup" }, side, h("div", { className: "stack roomy" },
+    part("general", null, h("section", { className: "card", style: { "padding-block": "4px" } }, flip("Open Kiln when I sign in to Windows", "It stays in the tray, so schedules and servers set to start with Kiln can run.", a.atLogin, (on, el) => call("set_at_login", { on }).catch((e) => { el.checked = !on; oops(e); })))),
+    part("look", null, lookCard()), part("bell", null, bellCard()), part("updates", null, updateCard()),
+    part("keys", null, h("section", { className: "card stack" }, h("h2", {}, "Shortcuts"), h("dl", { className: "keys" }, keys.map(([k, t]) => h("div", {}, h("dt", {}, t), h("dd", {}, k)))))),
+    part("pc", "Storage and Java", h("section", { className: "list" }, fact("Where everything is kept", a.home, h("button", { className: "btn slim", onclick: () => call("open_link", { which: "home" }).catch(oops) }, icon("folder"), "Open")), fact("Free space there", size(a.freeDisk)), a.javas.length > 0 && fact("Java", a.javas.map((j) => (j.waiting ? `${j.release || j.major} (update goes in when its servers restart)` : j.release || `${j.major}, checking for a newer one`)).join(", ") + ". Kiln keeps it up to date by itself."), fact("This PC's memory", `${gb(Math.round(a.totalMb / 1024) * 1024)}, ${gb(a.freeMb)} free now`), fact("Version", a.version))),
+    part("about", null, h("section", { className: "card stack" }, h("h2", {}, "About Kiln"),
+      h("p", { className: "soft" }, "Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft. The pictures in Kiln were made for it, some of them with AI, and contain nothing from the game."),
+      h("p", { className: "soft" }, "Kiln does not track you and shows no ads. It goes online to list and download what you ask for, to keep Java safe, to look for its own updates unless you turn that off, and for the links, Discord posts and Google Drive backups you turn on."),
       h("p", { className: "soft" }, "Kiln is open source under the Apache License 2.0 and is made by Akira-official. Questions and problems: ", h("button", { className: "link", onclick: () => call("open_link", { which: "issues" }).catch(oops) }, "github.com/Akira-official/Kiln"), "."),
-      h("p", { className: "soft" }, "Links follow the design of ", h("button", { className: "link", onclick: () => call("open_link", { which: "tunnelcraft" }).catch(oops) }, "TunnelCraft"), " (Apache License 2.0) and travel through Cloudflare. Type is Hanken Grotesk and JetBrains Mono (SIL Open Font License)."))));
+      h("p", { className: "soft" }, "Links follow the design of ", h("button", { className: "link", onclick: () => call("open_link", { which: "tunnelcraft" }).catch(oops) }, "TunnelCraft"), " (Apache License 2.0) and travel through Cloudflare. Type is Hanken Grotesk and JetBrains Mono (SIL Open Font License).")))))));
+  $("[aria-current=true]", side).prepend(h("i", { className: "glider" }));
 }
 
 // ---- keeping up ---------------------------------------------------------------------
@@ -202,8 +209,11 @@ export function put(s) {
   if (S.page === "home") drawHome();
   else if (S.page === "server" && s.id === S.open) { drawHero(); onServer(s); }
 }
+/** Read the whole list again, after a server came back or arrived. */
+export async function reloadServers() { S.servers = await call("servers"); drawRail(); if (S.page === "home") drawHome(); }
 
 listen("server", (e) => put(e.payload));
+listen("open", (e) => S.servers.some((s) => s.id === e.payload) && go("server", e.payload));
 listen("console", (e) => { if (S.page === "server" && S.tab === "console" && e.payload.id === S.open) addLines(e.payload.lines); });
 listen("progress", (e) => onProgress(e.payload));
 listen("backups", (e) => { if (S.page === "server" && S.tab === "backups" && e.payload.id === S.open) ui.reload?.(); });
@@ -213,13 +223,12 @@ listen("quitting", () => fill($("#main"), h("div", { className: "page" }, h("h1"
 $("#w-min").onclick = () => frame().minimize(); $("#w-max").onclick = () => frame().toggleMaximize(); $("#w-close").onclick = async () => { if (!guard.check || (await guard.check())) frame().close(); };
 document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, textarea, .copyable, .lines")) e.preventDefault(); });
 
-async function pc() { const a = await call("about").catch(() => null); if (a) { S.about = a; $("#machine").textContent = `${gb(a.freeMb)} memory free, ${size(a.freeDisk)} disk free`; } }
+async function pc() { const a = await call("about").catch(() => null); if (a) { S.about = a; $("#machine").textContent = `${gb(a.freeMb)} memory free, ${size(a.freeDisk)} disk free`; homeSide(); } }
 try {
   const [kinds, servers] = await Promise.all([call("kinds"), call("servers"), pc()]);
   for (const k of kinds) S.kinds[k.id] = k;
   S.servers = servers;
 } catch (e) { oops(e); }
 setInterval(() => document.hidden || pc(), 15000);
-if (S.servers.length === 1) { S.page = "server"; S.open = S.servers[0].id; }
 drawRail(); drawMain();
-loadUpdate(); loadPeople();
+loadUpdate(); loadPeople().then(() => S.page === "home" && drawHome()); loadDrive().then(homeSide);

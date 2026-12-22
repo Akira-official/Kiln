@@ -1,12 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use kiln_engine::{update, 
-    addons, backup, catalog::{self, Kind}, files, install,
+use kiln_engine::{
+    addons, backup, bin, catalog::{self, Kind}, files, install,
     run::{self, Change, Engine, NewServer},
-    play, store, tasks, tunnel,
+    play, store, tasks, tunnel, update,
     Res, Say,
 };
 use serde_json::Value;
-use std::{path::PathBuf, sync::Arc, thread, time::Duration};
+use std::{path::PathBuf, sync::{Arc, Mutex, OnceLock}, thread, time::Duration};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -32,7 +32,7 @@ fn create(e: E, spec: NewServer) -> Res<Value> { e.create(spec) }
 #[tauri::command(async)]
 fn change(e: E, id: String, to: Change) -> Res<Value> { e.change(&id, to) }
 #[tauri::command(async)]
-fn delete(e: E, id: String) -> Res<()> { e.delete(&id) }
+fn delete(e: E, id: String) -> Res<String> { e.delete(&id) }
 #[tauri::command(async)]
 fn agree(e: E, id: String) -> Res<()> { e.agree_eula(&id) }
 #[tauri::command(async)]
@@ -51,6 +51,124 @@ fn send(e: E, id: String, command: String) -> Res<()> { e.send(&id, &command) }
 fn log(e: E, id: String) -> Vec<String> { e.log(&id) }
 #[tauri::command(async)]
 fn stats(e: E, id: String) -> Value { e.stats(&id) }
+#[tauri::command(async)]
+fn graph(e: E, id: String, secs: u64) -> Vec<Value> { e.graph(&id, secs.clamp(60, 3600)) }
+#[tauri::command(async)]
+fn bring_back(e: E, token: String) -> Res<()> { bin::back(&e, &token) }
+#[tauri::command(async)]
+fn order_set(e: E, ids: Vec<String>) -> Res<()> { e.store.set_order(&ids) }
+#[tauri::command(async)]
+fn world_import(e: E, id: String, from: PathBuf) -> Res<()> { backup::bring_world(&e, &id, &from) }
+#[tauri::command(async)]
+fn drop_look(paths: Vec<PathBuf>) -> Vec<Value> { paths.iter().take(200).map(|p| serde_json::json!({ "path": p, "name": p.file_name().map(|n| n.to_string_lossy().into_owned()), "is": files::look(p) })).collect() }
+#[tauri::command(async)]
+fn feed(e: E) -> Vec<Value> { e.feed.recent(120).into_iter().map(|x| serde_json::json!(x)).collect() }
+#[tauri::command(async)]
+fn feed_clear(e: E) { e.feed.clear() }
+#[tauri::command(async)]
+fn folk(e: E, id: String) -> Vec<Value> { e.feed.folk(&id).into_iter().map(|(n, f)| serde_json::json!({ "name": n, "first": f.first, "last": f.last, "secs": f.secs, "visits": f.visits })).collect() }
+#[tauri::command(async)]
+fn drive(e: E) -> Value { e.drive.view(&e) }
+#[tauri::command(async)]
+fn drive_start(e: E) -> Res<Value> { e.drive.start(e.people.client()) }
+#[tauri::command(async)]
+fn drive_poll(e: E) -> Res<Value> { let v = e.drive.poll(e.people.client())?; if v["wait"] != true { kiln_engine::drive::tell(&e) } Ok(v) }
+#[tauri::command(async)]
+fn drive_leave(e: E) -> Res<()> { e.drive.leave()?; kiln_engine::drive::tell(&e); Ok(()) }
+#[tauri::command(async)]
+fn drive_choose(e: E, auto: bool, keep: u32, limit: u32, off: Vec<String>) -> Res<()> { e.drive.choose(auto, keep, limit, off)?; kiln_engine::drive::tell(&e); Ok(()) }
+#[tauri::command(async)]
+fn drive_space(e: E) -> Res<Value> { e.drive.space(&e) }
+#[tauri::command(async)]
+fn drive_all(e: E) -> Res<Value> { e.drive.all(&e) }
+#[tauri::command(async)]
+fn drive_push(e: E, id: String, file: String) -> Res<()> { e.drive.push(&e, &id, &file) }
+#[tauri::command(async)]
+fn drive_stop(e: E) { e.drive.stop(&e) }
+#[tauri::command(async)]
+fn drive_drop(e: E, id: String, back: bool) -> Res<()> { e.drive.drop_copy(&e, &id, back) }
+#[tauri::command(async)]
+fn drive_restore(e: E, id: String, copy: String) -> Res<()> { e.drive.restore(&e, &id, &copy) }
+#[tauri::command(async)]
+fn drive_revive(e: E, folder: String, copy: String) -> Res<Value> { e.drive.revive(&e, &folder, &copy) }
+
+// ---- how the window looks ---------------------------------------------------
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Look { theme: String, dark: bool, glass: bool, zoom: f64 }
+impl Default for Look { fn default() -> Self { Look { theme: "system".into(), dark: true, glass: true, zoom: 1.0 } } }
+fn look_file(e: &Engine) -> PathBuf { e.store.home.join("look.json") }
+fn read_look(e: &Engine) -> Look { std::fs::read(look_file(e)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
+/// The frosted window needs Windows 11.
+fn frosts() -> bool {
+    static YES: OnceLock<bool> = OnceLock::new();
+    *YES.get_or_init(|| {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("reg.exe").args(["query", r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "/v", "CurrentBuildNumber"]).creation_flags(0x0800_0000).output().ok()
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().last().and_then(|b| b.parse::<u32>().ok())).is_some_and(|b| b >= 22000)
+    })
+}
+fn dress(w: &tauri::WebviewWindow, l: &Look) -> bool {
+    use tauri::{utils::{config::WindowEffectsConfig, WindowEffect}, Theme};
+    let _ = w.set_theme(match l.theme.as_str() { "system" => None, "light" => Some(Theme::Light), _ => Some(Theme::Dark) });
+    let on = l.glass && l.theme != "black" && frosts();
+    let fx = WindowEffectsConfig { effects: vec![if l.dark { WindowEffect::MicaDark } else { WindowEffect::MicaLight }], state: None, radius: None, color: None, interactive: false };
+    let done = w.set_effects(if on { Some(fx) } else { None }).is_ok();
+    let _ = w.set_zoom(l.zoom.clamp(0.7, 1.6));
+    on && done
+}
+#[tauri::command(async)]
+fn look(app: AppHandle, e: E, to: Look) -> bool {
+    let _ = serde_json::to_vec(&to).map(|b| store::write_safely(&look_file(&e), &b));
+    app.get_webview_window("main").is_some_and(|w| dress(&w, &to))
+}
+
+// ---- Windows notifications ------------------------------------------------------
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Bell { crashes: bool, joins: bool, backups: bool }
+impl Default for Bell { fn default() -> Self { Bell { crashes: true, joins: true, backups: false } } }
+struct Bells(Mutex<Bell>);
+#[tauri::command]
+fn bell(b: State<Bells>) -> Bell { b.0.lock().unwrap().clone() }
+#[tauri::command(async)]
+fn bell_set(e: E, b: State<Bells>, to: Bell) -> Res<()> { store::write_safely(&e.store.home.join("bell.json"), &serde_json::to_vec(&to).say("Could not save")?)?; *b.0.lock().unwrap() = to; Ok(()) }
+#[tauri::command(async)]
+fn bell_test(app: AppHandle) -> Res<()> { toast(&app, "Notifications work", "This is how Kiln tells you about crashes, friends and backups.", "") }
+fn toast(app: &AppHandle, title: &str, text: &str, id: &str) -> Res<()> {
+    let (app, id) = (app.clone(), id.to_string());
+    tauri_winrt_notification::Toast::new("app.kiln.servers").title(title).text1(text)
+        .on_activated(move |_| { let (a, id) = (app.clone(), id.clone()); let _ = app.run_on_main_thread(move || { show(&a); if !id.is_empty() { let _ = a.emit("open", id); } }); Ok(()) })
+        .show().say("Windows did not show the notification")
+}
+/// Only when the owner is not already looking at Kiln.
+fn ring(app: &AppHandle, v: &Value) {
+    let Some(b) = app.try_state::<Bells>().map(|b| b.0.lock().unwrap().clone()) else { return };
+    if !match v["kind"].as_str() { Some("crashes") => b.crashes, Some("joins") => b.joins, Some("backups") => b.backups, _ => false } { return }
+    if app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false)) { return }
+    let _ = toast(app, v["title"].as_str().unwrap_or("Kiln"), v["text"].as_str().unwrap_or(""), v["id"].as_str().unwrap_or(""));
+}
+
+/// The clipboard, but only when it holds a join link. Nothing else ever reaches the page.
+#[tauri::command(async)]
+fn clip_link() -> Option<String> {
+    use windows_sys::Win32::System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT};
+    let text = unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 { return None }
+        let h = GetClipboardData(CF_UNICODETEXT as u32);
+        let mut out = None;
+        if !h.is_null() {
+            let p = GlobalLock(h) as *const u16;
+            if !p.is_null() { let most = (GlobalSize(h) / 2).min(600); let s = std::slice::from_raw_parts(p, most); out = Some(String::from_utf16_lossy(&s[..s.iter().position(|c| *c == 0).unwrap_or(most)])); GlobalUnlock(h); }
+        }
+        CloseClipboard();
+        out?
+    };
+    let t = text.trim();
+    (!t.contains(char::is_whitespace) && (t.starts_with("mclink://") || (t.starts_with("https://") && t.contains("/#") && t.len() < 400))).then(|| t.to_string())
+}
 #[tauri::command(async)]
 fn props(e: E, id: String) -> Res<Vec<(String, String)>> { e.store.get(&id)?; Ok(store::read_props(&e.store.dir(&id))) }
 #[tauri::command(async)]
@@ -78,7 +196,7 @@ fn addon_install(e: E, id: String, what: String, project: String) -> Res<Vec<Str
 #[tauri::command(async)]
 fn addon_toggle(e: E, id: String, what: String, file: String) -> Res<()> { addons::toggle(&e, &id, &what, &file) }
 #[tauri::command(async)]
-fn addon_remove(e: E, id: String, what: String, file: String) -> Res<()> { addons::remove(&e, &id, &what, &file) }
+fn addon_remove(e: E, id: String, what: String, file: String) -> Res<String> { addons::remove(&e, &id, &what, &file) }
 #[tauri::command(async)]
 fn backups(e: E, id: String) -> Res<Vec<Value>> { backup::list(&e, &id) }
 #[tauri::command(async)]
@@ -86,7 +204,7 @@ fn backup_now(e: E, id: String) -> Res<String> { backup::create(&e, &id, false) 
 #[tauri::command(async)]
 fn backup_restore(e: E, id: String, file: String) -> Res<()> { backup::restore(&e, &id, &file) }
 #[tauri::command(async)]
-fn backup_delete(e: E, id: String, file: String) -> Res<()> { backup::delete(&e, &id, &file) }
+fn backup_delete(e: E, id: String, file: String) -> Res<String> { backup::delete(&e, &id, &file) }
 #[tauri::command(async)]
 fn files_list(e: E, id: String, path: String) -> Res<Vec<Value>> { files::list(&e, &id, &path) }
 #[tauri::command(async)]
@@ -98,7 +216,7 @@ fn file_make(e: E, id: String, path: String, folder: bool) -> Res<()> { files::m
 #[tauri::command(async)]
 fn file_rename(e: E, id: String, from: String, to: String) -> Res<()> { files::rename(&e, &id, &from, &to) }
 #[tauri::command(async)]
-fn file_delete(e: E, id: String, path: String) -> Res<()> { files::delete(&e, &id, &path) }
+fn file_delete(e: E, id: String, path: String) -> Res<String> { files::delete(&e, &id, &path) }
 #[tauri::command(async)]
 fn file_import(e: E, id: String, path: String, files: Vec<PathBuf>) -> Res<()> { files::bring_in(&e, &id, &path, &files) }
 #[tauri::command(async)]
@@ -282,8 +400,7 @@ fn show(app: &AppHandle) {
         return;
     }
     let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
-        .title("Kiln").inner_size(1240.0, 800.0).min_inner_size(860.0, 600.0).center().decorations(false)
-        .background_color(tauri::window::Color(18, 19, 21, 255)).build();
+        .title("Kiln").inner_size(1240.0, 800.0).min_inner_size(860.0, 600.0).center().decorations(false).transparent(true).shadow(true).build().map(|w| dress(&w, &read_look(&app.state::<Arc<Engine>>())));
 }
 
 fn quit(app: &AppHandle) {
@@ -302,18 +419,26 @@ fn quit(app: &AppHandle) {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
-        .invoke_handler(tauri::generate_handler![about, doctor_fix, doctor_undo, doctor_dismiss, kinds, servers, versions, pack_search, pack_versions, create, change, reinstall, delete, agree, start, stop, restart, kill, send, log, stats,
+        .invoke_handler(tauri::generate_handler![about, look, bell, bell_set, bell_test, clip_link, graph, bring_back, order_set, world_import, drop_look, feed, feed_clear, folk, drive, drive_start, drive_poll, drive_leave, drive_choose, drive_space, drive_all, drive_push, drive_stop, drive_drop, drive_restore, drive_revive, doctor_fix, doctor_undo, doctor_dismiss, kinds, servers, versions, pack_search, pack_versions, create, change, reinstall, delete, agree, start, stop, restart, kill, send, log, stats,
             props, set_props, addon_search, addon_list, addon_files, addon_install, addon_toggle, addon_remove, backups, backup_now, backup_restore, backup_delete,
             files_list, file_read, file_write, file_make, file_rename, file_delete, file_import, file_extract, player_lists, tunnel_set, tunnel_renew, crossplay_set, discord_set, discord_test, update, update_check, update_get, update_choose, update_install, phone, phone_set, phone_renew, people, person_save, person_renew, person_remove, me_set, me_out, google_start, google_poll, pack_need, pack_save, join_look, join_setup, join_open, join_list, join_close,
             pick, cover_pick, cover, set_at_login, open_folder, open_link])
         .setup(|app| {
             let h = app.handle().clone();
             #[allow(unused_mut)]
-            let mut e = Engine::new(home(), Box::new(move |name, v| { let _ = h.emit(name, v); }));
+            let mut e = Engine::new(home(), Box::new(move |name, v| {
+                if name == "tell" { let h = h.clone(); thread::spawn(move || ring(&h, &v)); return }
+                let _ = h.emit(name, v);
+            }));
             #[cfg(debug_assertions)]
             if let Some(j) = std::env::var_os("KILN_TEST_JAVA") { Arc::get_mut(&mut e).unwrap().java_override = Some(j.into()) }
             app.manage(e.clone());
+            app.manage(Bells(Mutex::new(std::fs::read(e.store.home.join("bell.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())));
             e.phone_apply();
+            let e4 = e.clone();
+            thread::spawn(move || e4.watch_stats());
+            let e5 = e.clone();
+            thread::spawn(move || kiln_engine::drive::Drive::watch(e5));
             let e3 = e.clone();
             thread::spawn(move || e3.java_watch());
             let e2 = e.clone();

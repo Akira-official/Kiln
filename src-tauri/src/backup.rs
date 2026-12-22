@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
-fn modified(m: &fs::Metadata) -> u64 {
+pub(crate) fn modified(m: &fs::Metadata) -> u64 {
     m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -89,6 +89,9 @@ fn make(e: &Engine, id: &str, label: &str) -> Res<String> {
     for old in files(&out).iter().filter(|f| f.0.starts_with("auto-")).skip(s.backup_keep as usize) {
         let _ = fs::remove_file(out.join(&old.0));
     }
+    let s2 = &s; e.feed.add(id, &s2.name, "backup", if label == "auto" { "auto" } else { "" });
+    e.emit("feed", json!({}));
+    if !label.starts_with("before") { e.emit("tell", json!({ "kind": "backups", "id": id, "title": format!("{} is backed up", s2.name), "text": "You can go back to this moment in Backups." })); e.drive.nudge(); }
     Ok(name)
 }
 
@@ -140,13 +143,50 @@ pub fn restore(e: &Engine, id: &str, file: &str) -> Res<()> {
     e.must_be_stopped(id)?;
     let zip = e.store.backups(id).join(file);
     if !file.ends_with(".zip") || !zip.is_file() { return Err("That backup is gone.".into()) }
+    swap(e, id, &|new| sources::unzip(&zip, new, false))
+}
+
+/// Where the world is inside a .zip: the folder that holds level.dat, or "" for the top.
+pub fn world_in(zip: &Path) -> Option<String> {
+    let z = zip::ZipArchive::new(fs::File::open(zip).ok()?).ok()?;
+    let mut all: Vec<String> = z.file_names().filter_map(|n| n.strip_suffix("level.dat").filter(|p| p.is_empty() || p.ends_with('/'))).map(String::from).collect();
+    all.sort_by_key(|p| p.len());
+    all.into_iter().next()
+}
+
+/// Play another world on this server. The one that is there now is backed up first.
+pub fn bring_world(e: &Engine, id: &str, from: &Path) -> Res<()> {
+    let _b = e.begin(id)?;
+    e.must_be_stopped(id)?;
+    let s = e.store.get(id)?;
+    if s.kind.egg().family != Family::Java { return Err("Worlds can only be brought into Java Edition servers.".into()) }
+    let level = prop(&e.store.dir(id), "level-name").filter(|l| !l.is_empty()).unwrap_or_else(|| "world".into());
+    check_file(&level)?;
+    let not = "That is not a Minecraft world. Pick the folder or .zip that has level.dat in it.";
+    swap(e, id, &|new| {
+        if from.is_dir() {
+            if !from.join("level.dat").is_file() { return Err(not.into()) }
+            return crate::install::copy_tree(from, &new.join(&level));
+        }
+        let inside = world_in(from).ok_or(not)?;
+        let all = new.join(".all");
+        sources::unzip(from, &all, false)?;
+        sources::rename(&all.join(inside.trim_end_matches('/')), &new.join(&level)).say("Could not unpack the world")?;
+        let _ = fs::remove_dir_all(&all);
+        Ok(())
+    })
+}
+
+/// Put other worlds in place of the current ones, with the current ones backed up. Nothing changes if any step fails.
+fn swap(e: &Engine, id: &str, bring: &dyn Fn(&Path) -> Res<()>) -> Res<()> {
     let dir = e.store.dir(id);
     // Unpack fully before touching the current world, so a damaged backup changes nothing.
     let (new, old) = (dir.join(".kiln-restore"), dir.join(".kiln-replaced"));
     if old.exists() { return Err(format!("An earlier restore was cut short. Your previous world is in {}. Move it somewhere safe first.", old.display())) }
     let _ = fs::remove_dir_all(&new);
     let res = (|| {
-        sources::unzip(&zip, &new, false)?;
+        fs::create_dir_all(&new).say("Could not make room for the world")?;
+        bring(&new)?;
         let current = worlds(&dir, e.store.get(id)?.kind)?;
         if !current.is_empty() { make(e, id, "before-restore")?; }
         fs::create_dir_all(&old).say("Could not swap the worlds")?;
@@ -171,11 +211,11 @@ pub fn restore(e: &Engine, id: &str, file: &str) -> Res<()> {
     res
 }
 
-pub fn delete(e: &Engine, id: &str, file: &str) -> Res<()> {
+pub fn delete(e: &Engine, id: &str, file: &str) -> Res<String> {
     check_file(file)?;
     let _b = e.begin(id)?;
     e.store.get(id)?;
     let p = e.store.backups(id).join(file);
     if !file.ends_with(".zip") || !p.is_file() { return Err("That backup is gone.".into()) }
-    trash::delete(p).say("Could not move the backup to the Recycle Bin")
+    crate::bin::put(e, p, "Could not move the backup to the Recycle Bin")
 }

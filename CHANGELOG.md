@@ -1,5 +1,20 @@
 # Changes
 
+## 0.5.0
+
+- New look: light, dark, black and Match Windows themes, your own accent colour, and a see-through side on Windows 11
+- Every page redesigned to use the whole window: a home page with your main server, recent events, backups and this PC's memory
+- Smoother movement throughout, with text size, spacing and less-motion settings
+- Google Drive backups: copies new backups by itself, checks them, and brings a whole server back on a new PC
+- Ctrl+K search, right-click menus, dragging to reorder, and dropping mods and worlds on the window
+- Undo for deleted servers, files, backups, mods and bans
+- A faster console with search, filters, colours and command suggestions
+- Live graphs of memory, processor and players
+- Windows notifications for crashes, joins and backups
+- A step-by-step guide for your first server
+- Play time and last visit for each player
+- Join page: remembers servers you joined and spots a link you just copied
+
 ## 0.4.0
 
 - Friends: give each friend their own way in and a role (Player, Helper, Manager or custom), per server

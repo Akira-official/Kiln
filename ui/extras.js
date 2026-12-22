@@ -1,5 +1,5 @@
 // Phone control and Kiln's own updates.
-import { S, drawRail, go, guard } from "./app.js";
+import { S, cover, drawRail, go, guard, isUp, state } from "./app.js";
 import { $, ask, busy, call, copy, fill, h, icon, listen, oops, segment, toast } from "./kit.js";
 
 /** The fields for using one's own Cloudflare tunnel. `set` saves; `redraw` shows the page again. */
@@ -23,10 +23,12 @@ export async function drawPhone() {
   live = h("div");
   const set = (on, x = {}) => call("phone_set", { on, hostname: p.hostname, token: null, port: p.bridgePort, ...x });
   const flip = h("input", { type: "checkbox", className: "switch", checked: p.on, "aria-label": "Phone control", onchange: async (e) => { const on = e.target.checked; try { await set(on); } catch (x) { e.target.checked = !on; oops(x); } } });
-  fill($("#main"), h("div", { className: "page", style: { "max-width": "860px" } }, h("div", { className: "head" }, h("div", {}, h("h1", {}, "Phone control"), h("p", {}, "Start, stop and use the console from your phone, wherever you are. There is no app to install."))),
+  const yes = ["See who is playing", "Start, stop and restart", "Read the console", "Send commands"], no = ["Open files or settings", "Touch backups", "Delete anything"];
+  const mock = h("div", { className: "handset", "aria-hidden": "true" }, h("div", { className: "screen" }, h("div", { className: "row" }, h("img", { src: "art/logo.webp", alt: "", width: 20, height: 20 }), h("b", {}, "Kiln")), S.servers.slice(0, 4).map((s) => h("div", { className: "mini" }, cover(s, true), h("div", { className: "row" }, h("div", { className: "grow" }, h("b", { className: "cut" }, s.name), state(s)), h("i", { className: "go" + (isUp(s) ? " on" : "") }, icon(isUp(s) ? "stop" : "play"))))), !S.servers.length && h("p", { className: "small soft" }, "Your servers show up here.")));
+  fill($("#main"), h("div", { className: "page wide" }, h("div", { className: "handy" }, h("div", { className: "stack roomy" }, h("div", { className: "head" }, h("div", {}, h("h1", {}, "Your servers, in your pocket"), h("p", {}, "Start, stop and use the console from your phone, wherever you are. There is no app to install."))),
     h("section", { className: "card stack" }, h("div", { className: "row", style: { "flex-wrap": "nowrap", gap: "20px" } }, h("div", { className: "grow" }, h("h2", {}, "Let my phone in"), h("p", { className: "soft" }, "Kiln stays in the tray while this is on, and this PC has to be awake.")), flip), live),
-    h("section", { className: "card stack" }, h("h2", {}, "What your phone can do"), h("p", { className: "soft" }, "See who is playing, start, stop and restart servers, read the console and send commands. It can't touch files, settings or backups, and it can't delete anything.")),
-    ownAddress(p, 25590, set, drawPhone)));
+    h("section", { className: "card halves" }, h("div", {}, h("h2", {}, "Your phone can"), h("ul", { className: "marks" }, yes.map((t) => h("li", {}, icon("tick"), t)))), h("div", {}, h("h2", {}, "It can never"), h("ul", { className: "marks no" }, no.map((t) => h("li", {}, icon("close"), t))))),
+    ownAddress(p, 25590, set, drawPhone)), mock)));
   paint(p);
 }
 function paint(p) {
