@@ -39,9 +39,9 @@ try {
   await at("/banner", 1280, 420); await shot("banner");
   await at("/?shots", 1240, 800); await shot("servers");
   await open("Copper Bay"); await wait(14000); await shot("console");
-  await tabTo("Network"); await shot("network"); await tabTo("Plugins"); await shot("plugins"); await tabTo("Discord"); await shot("discord");
-  await open("Friends"); await shot("friends"); await open("Cloud backups"); await shot("cloud"); await open("Join with a link"); await shot("join"); await open("New server"); await shot("create");
-  await js('localStorage.look=JSON.stringify({theme:"light"})'); await at("/?shots", 1240, 800); await shot("light");
+  await tabTo("Network"); await shot("network"); await tabTo("Plugins"); await shot("plugins"); await tabTo("Discord"); await shot("discord"); await open("Cinder Peak"); await wait(900); await shot("doctor");
+  await open("Friends"); await shot("friends"); await open("Cloud backups"); await shot("cloud"); await open("New server"); await shot("create");
+  await js('localStorage.look=JSON.stringify({theme:"light"})'); await at("/?shots", 1240, 800); await js("localStorage.clear()"); await shot("light");
   await at("/phone#x", 390, 780, 2); await shot("phone-servers"); await js('document.querySelector(".card").click()'); await wait(700); await shot("phone-console");
   await at("/friend#x", 390, 780, 2); await shot("invite");
   if (process.env.EXTRA) { await at("/phone", 390, 780, 1); await shot("../../../.build/tmp/sign"); await js('document.querySelector(".g").click()'); await shot("../../../.build/tmp/code"); await at("/phone?1#player", 390, 780, 1); await js('document.querySelector(".card").click()'); await wait(700); await shot("../../../.build/tmp/player"); }
