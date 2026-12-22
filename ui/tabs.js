@@ -1,5 +1,6 @@
 // What is inside each tab of a server's page.
 import { COVERS, S, cover, drawHero, drawMain, forgetCover, go, guard, isUp, kindOf, now, put, start, ui } from "./app.js";
+import { packCard } from "./people.js";
 import { $, ask, busy, call, choose, copy, fill, flip, gb, h, icon, memorySlider, oops, plural, prompt, sheet, size, toast, when } from "./kit.js";
 import { linkState, ownAddress } from "./extras.js";
 import { block, follow, picture2, versionPicker } from "./make.js";
@@ -99,7 +100,7 @@ function linkLine(s) {
   const t = s.tunnel, l = t.live;
   if (!t.on) return [h("span", { className: "small soft" }, "Off. Only your home network can join."), h("button", { className: "btn slim", style: { "justify-self": "start", "margin-top": "4px" }, onclick: () => pickTab("network") }, "Set up")];
   if (!l) return h("span", { className: "small soft" }, "Opens when the server starts.");
-  if (l.state === "online") return h("div", { className: "addr" }, h("span", { className: "cut copyable" }, l.link), copyBtn(l.link, SAID));
+  if (l.state === "online") return h("div", { className: "addr" }, h("span", { className: "cut copyable" }, l.page), copyBtn(l.page, SAID));
   return h("span", { className: "small", style: { color: "var(--warn)" } }, linkState(l));
 }
 export const pickTab = (k) => { const i = TABS(now()).findIndex((t) => t[0] === k); $(".tabs").children[i]?.click(); };
@@ -248,14 +249,15 @@ async function tabGame() {
 // ---- network ---------------------------------------------------------------------
 
 function tabNetwork() {
-  const s = now(), k = kindOf(s), t = s.tunnel, live = h("div", { className: "stack" }), bed = h("section", { className: "card stack" });
+  const s = now(), k = kindOf(s), t = s.tunnel, live = h("div", { className: "stack" }), bed = h("section", { className: "card stack" }), modded = k.addons.some((a) => a.what === "mod"), pack = h("section", { className: "card stack" });
   const set = (on, extra = {}) => call("tunnel_set", { id: s.id, on, hostname: now().tunnel.hostname, token: null, port: now().tunnel.bridgePort, ...extra });
   const toggle = h("input", { type: "checkbox", className: "switch", checked: t.on, "aria-label": "Internet link", onchange: async (e) => { const on = e.target.checked; try { await set(on); } catch (x) { e.target.checked = !on; oops(x); } } });
   page(h("section", { className: "card row" }, h("div", { className: "grow" }, h("h2", {}, "On your home network"), h("p", { className: "soft" }, "Anyone on the same Wi-Fi or router can join with this address."), h("p", { className: "copyable", style: { "font-size": "18px", "font-weight": 650, "margin-top": "8px" } }, lan(s))), h("button", { className: "btn", onclick: () => copy(lan(s), "Address copied.") }, icon("copy"), "Copy")),
     k.family === "java" || k.crossplay ? bed : null,
     k.udp ? h("section", { className: "card stack" }, h("h2", {}, "Over the internet"), h("p", { className: "soft" }, `Cloudflare links carry Java Edition only. For ${k.name}, forward port ${s.port} (${s.kind === "geyser" ? "TCP and UDP" : "UDP"}) to this PC in your router's settings, then share your public address.`))
       : [h("section", { className: "card stack" }, h("div", { className: "row", style: { "flex-wrap": "nowrap", gap: "20px" } }, h("div", { className: "grow" }, h("h2", {}, "Over the internet"), h("p", { className: "soft" }, "A free Cloudflare link. No router settings and no account, and your home address stays hidden.")), toggle), live),
-        h("section", { className: "card stack" }, h("div", {}, h("h2", {}, "How friends join"), h("p", { className: "soft" }, "A normal server address can't travel through a free Cloudflare tunnel, so friends need one of these:")), h("ul", { style: { "padding-left": "20px", display: "grid", gap: "6px" } }, h("li", {}, h("b", {}, "Kiln: "), "choose Join with a link, then join from any Java Edition version. No mod needed."), h("li", {}, h("b", {}, "The TunnelCraft mod: "), "paste the link in Minecraft's own server list. ", h("button", { className: "link", onclick: () => call("open_link", { which: "tunnelcraft" }).catch(oops) }, "Get the mod")))),
+        modded && pack,
+        h("section", { className: "card stack" }, h("div", {}, h("h2", {}, "How friends join"), h("p", { className: "soft" }, "A normal server address can't travel through a free Cloudflare tunnel, so friends need one of these:")), h("ul", { style: { "padding-left": "20px", display: "grid", gap: "6px" } }, h("li", {}, h("b", {}, "Kiln: "), "they open your link, get Kiln and paste the link there.", modded ? " It sets up your mods too." : " No mod needed."), h("li", {}, h("b", {}, "The TunnelCraft mod: "), "they paste the mod's own link in Minecraft's server list. ", t.live?.link && h("button", { className: "link", onclick: () => copy(now().tunnel.live?.link || "", SAID) }, "Copy that link"), " ", h("button", { className: "link", onclick: () => call("open_link", { which: "tunnelcraft" }).catch(oops) }, "Get the mod")))),
         ownAddress(t, 25580, set, tabNetwork)],
     k.family === "proxy" && s.kind !== "geyser" && h("p", { className: "note" }, "Connect your other servers to this one in Files. Servers behind a network usually need Check Minecraft accounts turned off, so never share their own address or link."));
   let working = false;
@@ -263,12 +265,13 @@ function tabNetwork() {
     const t = s.tunnel, l = t.live;
     toggle.checked = t.on;
     if (!working) bedrockCard(s, bed, (w) => (working = w));
-    fill(live, t.on && [l?.state === "online" ? h("div", { className: "row", style: { "flex-wrap": "nowrap" } }, h("span", { className: "mono grow cut copyable", style: { background: "var(--well)", padding: "10px 12px", "border-radius": "8px" } }, l.link), h("button", { className: "btn hot", onclick: () => copy(l.link, SAID) }, icon("copy"), "Copy link"), h("button", { className: "btn", onclick: async (e) => { const b = e.currentTarget; if (await ask("Make a new link?", "The old link stops working at once. People already playing stay.", "New link", "hot")) busy(b, null, () => call("tunnel_renew", { id: s.id })); } }, "New link"))
+    fill(live, t.on && [l?.state === "online" ? h("div", { className: "row", style: { "flex-wrap": "nowrap" } }, h("span", { className: "mono grow cut copyable", style: { background: "var(--well)", padding: "10px 12px", "border-radius": "8px" } }, l.page), h("button", { className: "btn hot", onclick: () => copy(l.page, SAID) }, icon("copy"), "Copy link"), h("button", { className: "btn", onclick: async (e) => { const b = e.currentTarget; if (await ask("Make a new link?", "The old link stops working at once. People already playing stay.", "New link", "hot")) busy(b, null, () => call("tunnel_renew", { id: s.id })); } }, "New link"))
       : h("p", { style: { color: l ? "var(--warn)" : "var(--soft)" } }, l ? linkState(l) : "The link opens when the server starts."),
       h("p", { className: "small soft" }, `Treat the link like a password.${t.hostname ? "" : " Free links change each time the server starts, and Cloudflare doesn't promise they stay up."} To the server, everyone who joins this way appears to come from this PC, so ban by name, not by address.`)]);
     live.hidden = !t.on;
   };
   ui.update(s);
+  if (modded) packCard(s, pack);
 }
 
 // ---- schedules --------------------------------------------------------------------

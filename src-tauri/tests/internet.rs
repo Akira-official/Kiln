@@ -68,6 +68,17 @@ fn a_real_modpack() {
     let id = made["id"].as_str().unwrap();
     println!("{} {} -> {} {} {}, {} mods", p["title"], v[0]["name"], made["kind"], made["version"], made["build"], addons::list(&e, id, "mod").unwrap().len());
     assert!(!addons::list(&e, id, "mod").unwrap().is_empty());
+    // Friends get the pack too, with the mods only players have, minus what the host took out.
+    let here = addons::list(&e, id, "mod").unwrap().len();
+    let files = || { let mut z = zip::ZipArchive::new(std::io::Cursor::new(kiln_engine::play::mrpack(&e, id).unwrap())).unwrap(); let v: serde_json::Value = serde_json::from_reader(z.by_name("modrinth.index.json").unwrap()).unwrap(); (v["files"].as_array().unwrap().iter().filter(|f| f["path"].as_str().unwrap().starts_with("mods/")).count(), z.file_names().filter(|n| n.contains("overrides/")).count()) };
+    let n = kiln_engine::play::need(&e, id).unwrap();
+    println!("friends: {:?} files and settings, host has {here}; loader {} {}, extra {:?}, by hand {:?}", files(), n.loader, n.loader_version, n.mods, n.by_hand);
+    assert!(!n.pack.is_empty() && n.without.is_empty() && files().0 > 0);
+    let before = files().0;
+    let one = std::fs::read_dir(e.store.dir(id).join("mods")).unwrap().flatten().next().unwrap().path();
+    std::fs::remove_file(one).unwrap();
+    println!("after taking one out: {:?}, {:?}", files(), kiln_engine::play::need(&e, id).unwrap().without);
+    assert!(files().0 <= before);
 }
 
 /// A real Cloudflare quick tunnel, carrying bytes to a small echo program.
@@ -91,6 +102,11 @@ fn a_real_tunnel() {
     s.read_exact(&mut got).unwrap();
     assert!(got == data);
     println!("carried {} KB through Cloudflare, {}", data.len() * 2 / 1000, t.view()["bytes"]);
+    // The same address in a browser is a page, and a friend's Kiln can ask it what to install.
+    let page = t.view()["page"].as_str().unwrap().to_string();
+    println!("{:?}", kiln_engine::play::ask(&page).unwrap());
+    let html = kiln_engine::sources::page(page.split('#').next().unwrap()).unwrap();
+    assert!(html.contains("friend.js"));
     let old = t.view()["link"].as_str().unwrap().to_string();
     t.set_secret(&tunnel::new_token());
     println!("old link now: {}", tunnel::join(&old).err().unwrap());
@@ -150,4 +166,88 @@ fn a_missing_mod_is_found() {
     }
     assert!(doctor::look(&e, "d-1", lines("- Mod 'Big' (big) 1 requires any version of no-such-mod-zzqx, which is missing!"), 0, false, Some(1)));
     println!("{:?}", doctor::apply(&e, "d-1", see()["time"].as_u64().unwrap(), 0));
+}
+
+/// A modded host and a friend, with real mods from Modrinth and real loaders, in a pretend Minecraft folder. The game itself is never run.
+fn friend_sets_up(loader: &'static str, build: &str, project: &str, server_only: Option<&str>) {
+    use kiln_engine::play;
+    let root = std::env::temp_dir().join(format!("kiln-play-{loader}"));
+    let _ = std::fs::remove_dir_all(&root);
+    let host = Engine::new(root.join("host"), Box::new(|_, _| {}));
+    let id = format!("{loader}-1");
+    let d = host.store.dir(&id);
+    std::fs::create_dir_all(d.join("mods")).unwrap();
+    let port = if loader == "fabric" { 28641 } else { 28642 };
+    std::fs::write(d.join("kiln.json"), format!(r#"{{"id":"{id}","name":"Mod Club","kind":"{loader}","version":"1.21.1","game":"1.21.1","build":"{build}","memoryMb":1024,"port":{},"java":21,"created":5}}"#, port + 10)).unwrap();
+    for p in std::iter::once(project).chain(server_only) { println!("{:?}", kiln_engine::addons::install(&host, &id, "mod", p).unwrap()); }
+    std::fs::write(d.join("mods/homemade.jar"), "not a real jar").unwrap();
+    let n = play::need(&host, &id).unwrap();
+    println!("{n:?}");
+    assert!(n.loader == loader && !n.mods.is_empty() && n.by_hand == ["homemade"]);
+    let pack = play::mrpack(&host, &id).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(pack)).unwrap();
+    let v: serde_json::Value = serde_json::from_reader(z.by_name("modrinth.index.json").unwrap()).unwrap();
+    assert!(v["files"].as_array().unwrap().iter().all(|f| f["hashes"]["sha512"].as_str().unwrap().len() == 128 && f["fileSize"].as_u64().unwrap() > 0) && v["dependencies"]["minecraft"] == "1.21.1", "{v}");
+
+    // The host's end of the link, as a tunnel would reach it.
+    let mut s = host.store.get(&id).unwrap();
+    s.tunnel.secret = tunnel::new_token(); s.tunnel.on = true; s.tunnel.hostname = "x.example.com".into(); s.tunnel.cloudflare_token = "00".into(); s.tunnel.bridge_port = port;
+    let t = tunnel::open(&host, &id, port + 10, s.tunnel.clone());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let link = format!("mclink://127.0.0.1:{port}/{}", s.tunnel.secret);
+    let (home, mc) = (root.join("friend"), root.join("minecraft"));
+    std::fs::create_dir_all(&mc).unwrap();
+    assert!(play::set_up(&home, &mc, &link, 25590, &|_, _, _, _| {}).unwrap_err().contains("Launcher"));
+    std::fs::write(mc.join("launcher_profiles.json"), r#"{"profiles":{},"settings":{},"version":3}"#).unwrap();
+    let look = |w: &str| { let v = play::look(&home, &mc, &link).unwrap(); assert_eq!(v["state"], w, "{v}"); v };
+    println!("{}", look("new"));
+    let r = play::set_up(&home, &mc, &link, 25590, &|_, _, _, _| {}).unwrap();
+    println!("{r}");
+    let dir = std::path::PathBuf::from(r["folder"].as_str().unwrap());
+    let profiles: serde_json::Value = serde_json::from_slice(&std::fs::read(mc.join("launcher_profiles.json")).unwrap()).unwrap();
+    let ver = profiles["profiles"].as_object().unwrap().values().next().unwrap()["lastVersionId"].as_str().unwrap().to_string();
+    println!("{ver}");
+    assert!(mc.join("versions").join(&ver).join(format!("{ver}.json")).is_file() && ver.contains(loader));
+    let count = || std::fs::read_dir(dir.join("mods")).unwrap().count();
+    assert_eq!(count(), n.mods.len());
+    look("ready");
+    // The host takes a mod out; the friend's own extra mod stays.
+    std::fs::write(dir.join("mods/mine.jar"), "x").unwrap();
+    let gone = std::fs::read_dir(d.join("mods")).unwrap().flatten().find(|f| f.file_name() != "homemade.jar" && dir.join("mods").join(f.file_name()).exists()).unwrap();
+    std::fs::remove_file(gone.path()).unwrap();
+    look("changed");
+    play::set_up(&home, &mc, &link, 25590, &|_, _, _, _| {}).unwrap();
+    assert!(!dir.join("mods").join(gone.file_name()).exists() && dir.join("mods/mine.jar").exists());
+    t.close();
+    let _ = std::fs::remove_dir_all(&root);
+}
+#[test]
+#[ignore]
+fn friend_fabric() { friend_sets_up("fabric", "loader 0.16.9", "jade", Some("ledger")) }
+#[test]
+#[ignore]
+fn friend_neoforge() { friend_sets_up("neoforge", "21.1.200", "jade", None) }
+
+#[test]
+#[ignore]
+fn java_is_brought_up_to_date() {
+    use kiln_engine::sources;
+    let home = std::env::temp_dir().join("kiln-java-real");
+    let _ = std::fs::remove_dir_all(&home);
+    let exe = sources::ensure_java(&home, 21, &|_, _| {}).unwrap();
+    let r = sources::update_java(&home).unwrap();
+    assert!(r.updated.is_empty() && r.waiting.is_empty(), "{r:?}");
+    // As left by an older Kiln, first with a server still running on it.
+    std::fs::write(home.join("java/21/kiln-release.txt"), "jdk-21.0.1+1").unwrap();
+    let mut busy = std::process::Command::new(&exe).args(["-XX:+UseSerialGC", "-cp", "."]).arg("--source=21").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let held = std::fs::File::open(&exe).unwrap();
+    let r = sources::update_java(&home).unwrap();
+    println!("{r:?}");
+    assert_eq!(r.waiting, [21]);
+    drop(held); let _ = busy.kill(); let _ = busy.wait();
+    let exe = sources::ensure_java(&home, 21, &|_, _| {}).unwrap();
+    println!("{:?}", sources::javas(&home));
+    assert!(sources::javas(&home)[0]["waiting"] == false && !sources::javas(&home)[0]["release"].as_str().unwrap().contains("21.0.1+1"));
+    assert!(std::process::Command::new(exe).arg("-version").output().unwrap().status.success());
+    let _ = std::fs::remove_dir_all(&home);
 }

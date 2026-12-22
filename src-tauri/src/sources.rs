@@ -42,6 +42,14 @@ pub fn json(url: &str, query: &[(&str, &str)]) -> Res<Value> {
     r.call().map_err(net)?.body_mut().with_config().limit(64 << 20).read_json().map_err(net)
 }
 
+/// Send a form and read the answer, also when it is a refusal.
+pub fn post_form(url: &str, form: &[(&str, &str)]) -> Res<Value> {
+    agent().post(url).config().http_status_as_error(false).build().send_form(form.iter().copied()).say("Could not reach Google")?.body_mut().with_config().limit(1 << 20).read_json().say("Google's answer could not be read")
+}
+pub fn post_json(url: &str, body: &Value) -> Res<Value> {
+    agent().post(url).send_json(body).map_err(net)?.body_mut().with_config().limit(64 << 20).read_json().map_err(net)
+}
+
 /// A small text page.
 pub fn page(url: &str) -> Res<String> {
     agent().get(url).call().map_err(net)?.body_mut().with_config().limit(16 << 20).read_to_string().map_err(net)
@@ -136,36 +144,98 @@ pub fn ensure_java(home: &Path, major: u32, step: &dyn Fn(u64, u64)) -> Res<Path
 /// The full kit, which can also compile. Only building Spigot needs it.
 pub fn ensure_jdk(home: &Path, major: u32, step: &dyn Fn(u64, u64)) -> Res<PathBuf> { get_java(home, major, &["jdk"], &format!("jdk-{major}"), step) }
 
-fn get_java(home: &Path, major: u32, images: &[&str], folder: &str, step: &dyn Fn(u64, u64)) -> Res<PathBuf> {
-    let exe = home.join("java").join(folder).join("bin").join("java.exe");
-    if exe.exists() { return Ok(exe) }
-    let mut found = Value::Null;
+/// Which release a Java folder holds. Kiln before 0.4 did not write it down.
+const JAVA_NOTE: &str = "kiln-release.txt";
+
+fn java_release(major: u32, images: &[&str]) -> Res<Option<Value>> {
+    let mut trouble = None;
     for image in images {
-        // Asking for a runtime that was never built is a 404, not an empty list.
-        if let Ok(v) = json(&format!("https://api.adoptium.net/v3/assets/latest/{major}/hotspot"),
-            &[("architecture", "x64"), ("os", "windows"), ("vendor", "eclipse"), ("image_type", *image)]) {
-            if v[0]["binary"]["package"]["link"].is_string() { found = v; break }
+        match json(&format!("https://api.adoptium.net/v3/assets/latest/{major}/hotspot"), &[("architecture", "x64"), ("os", "windows"), ("vendor", "eclipse"), ("image_type", *image)]) {
+            Ok(v) if v[0]["binary"]["package"]["link"].is_string() => return Ok(Some(v[0].clone())),
+            // Asking for a runtime that was never built is a 404, not an empty list.
+            Ok(_) => {}
+            Err(x) => trouble = Some(x),
         }
     }
-    let pack = &found[0]["binary"]["package"];
-    if pack.is_null() {
-        // Java 16 has no long-term build; 17 runs everything that asked for it.
-        if major == 16 { return get_java(home, 17, images, &folder.replace("16", "17"), step) }
-        return Err(format!("Could not get Java {major}. Check your internet connection and try again."));
-    }
-    let root = home.join("java");
-    fs::create_dir_all(&root).say("Could not make the Java folder")?;
+    match trouble { Some(x) => Err(x), None => Ok(None) }
+}
+/// Download a release into `folder`, which must not exist yet.
+fn fetch_java(root: &Path, folder: &str, found: &Value, step: &dyn Fn(u64, u64)) -> Res<()> {
+    let pack = &found["binary"]["package"];
+    fs::create_dir_all(root).say("Could not make the Java folder")?;
     let tag = format!("{folder}-{}", std::process::id());
     let (zip, tmp) = (root.join(format!("{tag}.zip")), root.join(format!("{tag}.new")));
+    let _ = fs::remove_dir_all(&tmp);
     let res = download(&text(&pack["link"])?, &zip, Sum::Sha256(text(&pack["checksum"])?), step)
         .and_then(|_| unzip(&zip, &tmp, true))
+        .and_then(|_| fs::write(tmp.join(JAVA_NOTE), found["release_name"].as_str().unwrap_or("")).say("Could not put Java in place"))
         .and_then(|_| {
-            if exe.exists() { return Ok(()) } // another server finished it first
+            if root.join(folder).exists() { return Ok(()) } // another server finished it first
             rename(&tmp, &root.join(folder)).say("Could not put Java in place")
         });
     let _ = fs::remove_file(&zip);
     let _ = fs::remove_dir_all(&tmp);
-    res.map(|_| exe)
+    res
+}
+
+fn get_java(home: &Path, major: u32, images: &[&str], folder: &str, step: &dyn Fn(u64, u64)) -> Res<PathBuf> {
+    let root = home.join("java");
+    java_swap(&root, folder);
+    let exe = root.join(folder).join("bin").join("java.exe");
+    if exe.exists() { return Ok(exe) }
+    match java_release(major, images) {
+        Ok(Some(found)) => fetch_java(&root, folder, &found, step).map(|_| exe),
+        // Java 16 has no long-term build; 17 runs everything that asked for it.
+        _ if major == 16 => get_java(home, 17, images, &folder.replace("16", "17"), step),
+        _ => Err(format!("Could not get Java {major}. Check your internet connection and try again.")),
+    }
+}
+
+/// Put a waiting update in place. Windows refuses while a server still runs on the old one, and then it simply waits.
+fn java_swap(root: &Path, folder: &str) -> bool {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|x| x.into_inner());
+    let (now, next, old) = (root.join(folder), root.join(format!("{folder}.next")), root.join(format!("{folder}.old")));
+    if !next.join("bin").join("java.exe").exists() { return false }
+    let _ = fs::remove_dir_all(&old);
+    if now.exists() && fs::rename(&now, &old).is_err() { return false }
+    if fs::rename(&next, &now).is_err() { let _ = fs::rename(&old, &now); return false }
+    let _ = fs::remove_dir_all(&old);
+    true
+}
+
+#[derive(Default, Debug)]
+pub struct Javas { pub updated: Vec<String>, pub waiting: Vec<u32> }
+/// Bring every Java in Kiln's folder up to its newest release.
+pub fn update_java(home: &Path) -> Res<Javas> {
+    let root = home.join("java");
+    let (mut out, mut trouble) = (Javas::default(), None);
+    for f in fs::read_dir(&root).into_iter().flatten().flatten() {
+        let Ok(folder) = f.file_name().into_string() else { continue };
+        let (Ok(major), true) = (folder.trim_start_matches("jdk-").parse::<u32>(), f.path().join("bin").join("java.exe").exists()) else { continue };
+        let note = |d: String| fs::read_to_string(root.join(d).join(JAVA_NOTE)).unwrap_or_default();
+        let found = match java_release(major, if folder.starts_with("jdk-") { &["jdk"] } else { &["jre", "jdk"] }) { Ok(Some(f)) => f, Ok(None) => continue, Err(x) => { trouble = Some(x); continue } };
+        let newest = found["release_name"].as_str().unwrap_or("");
+        if newest.is_empty() || note(folder.clone()) == newest { continue }
+        let next = format!("{folder}.next");
+        if note(next.clone()) != newest {
+            let _ = fs::remove_dir_all(root.join(&next));
+            if let Err(x) = fetch_java(&root, &next, &found, &|_, _| {}) { trouble = Some(x); continue }
+        }
+        if java_swap(&root, &folder) { out.updated.push(newest.into()) } else { out.waiting.push(major) }
+    }
+    match trouble { Some(x) if out.updated.is_empty() && out.waiting.is_empty() => Err(x), _ => Ok(out) }
+}
+/// The releases in use, newest first.
+pub fn javas(home: &Path) -> Vec<Value> {
+    let root = home.join("java");
+    let mut v: Vec<(u32, Value)> = fs::read_dir(&root).into_iter().flatten().flatten().filter_map(|f| {
+        let major = f.file_name().to_str()?.parse::<u32>().ok()?;
+        let n = fs::read_to_string(f.path().join(JAVA_NOTE)).unwrap_or_default();
+        Some((major, serde_json::json!({ "major": major, "release": n.trim_start_matches("jdk").trim_start_matches('-'), "waiting": root.join(format!("{major}.next")).exists() })))
+    }).collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.0));
+    v.into_iter().map(|x| x.1).collect()
 }
 
 /// Unpack, refusing any entry that points outside `to`.
@@ -185,4 +255,23 @@ pub fn unzip(zip: &Path, to: &Path, drop_top: bool) -> Res<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_waiting_java_goes_in_whole() {
+        let r = std::env::temp_dir().join(format!("kiln-java-{}", std::process::id()));
+        let make = |d: &str, t: &str| { fs::create_dir_all(r.join(d).join("bin")).unwrap(); fs::write(r.join(d).join("bin/java.exe"), t).unwrap(); };
+        let is = || fs::read_to_string(r.join("21/bin/java.exe")).unwrap();
+        make("21", "old");
+        assert!(!java_swap(&r, "21") && is() == "old");
+        make("21.next", "new");
+        assert!(java_swap(&r, "21") && is() == "new" && !r.join("21.next").exists() && !r.join("21.old").exists());
+        // Cut off halfway last time: the old one is already gone.
+        fs::rename(r.join("21"), r.join("21.next")).unwrap();
+        assert!(java_swap(&r, "21") && is() == "new");
+        let _ = fs::remove_dir_all(&r);
+    }
 }

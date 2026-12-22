@@ -70,6 +70,9 @@ pub struct Server {
     /// The modpack this was made from.
     #[serde(default)]
     pub pack: String,
+    /// Its version on Modrinth, so friends can get the same pack.
+    #[serde(default)]
+    pub pack_id: String,
     #[serde(default)]
     pub start: Startup,
     #[serde(default)]

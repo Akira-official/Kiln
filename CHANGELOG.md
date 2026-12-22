@@ -1,5 +1,14 @@
 # Changes
 
+## 0.4.0
+
+- Friends: give each friend their own way in and a role (Player, Helper, Manager or custom), per server
+- Google sign-in for friends, with no Kiln account server: Google confirms who they are straight to your PC. It appears only in copies built with a Google client
+- A record of what each friend did
+- One link sets up friends' Minecraft: right version, loader and mods, from Modrinth
+- Join links open as a web page that explains how to join, and offers the mods as a pack for other launchers
+- Java updates itself every day, which closes the CVE-2026-114938 hole in older releases
+
 ## 0.3.0
 
 - Crash doctor: says why a server crashed in plain words and offers a fix with one click

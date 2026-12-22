@@ -29,6 +29,8 @@ Free, open source, no ads, no tracking and no account.
 | **31 server types** | Vanilla, plugins, mods, networks, Bedrock, and your own file. Modrinth modpacks install in one go. |
 | **Join links** | Friends join through a free Cloudflare tunnel, with no router settings. Use your own domain for a link that never changes. |
 | **Bedrock and Java together** | One switch sets up Geyser and Floodgate, so phones and consoles can join a Java server. |
+| **Mods for friends** | The join link sets up a friend's Minecraft: the right version, loader and mods, all from Modrinth. Their other worlds and mods are not touched. |
+| **Friends and roles** | Friends start and look after your servers from their phones. Choose what each one can do, on which servers, and see who did what. |
 | **Phone control** | Scan a code to start, stop and use the console from anywhere. There is no app to install. |
 | **Discord posts** | Joins, crashes, online and offline, and the join link, in a channel you choose. |
 | **Crash doctor** | Says why a server crashed in plain words, and fixes common causes with one click. Every fix can be undone, and logs stay on your PC. |
@@ -43,6 +45,7 @@ Free, open source, no ads, no tracking and no account.
 </table>
 
 <p align="center"><img src="docs/images/phone-servers.webp" alt="The list of servers on a phone" width="260"> &nbsp; <img src="docs/images/phone-console.webp" alt="A server's console on a phone" width="260"><br><b>The same servers, from your phone</b></p>
+<p align="center"><img src="docs/images/friends.webp" alt="The Friends page, with a request and two friends with roles" width="560"> &nbsp; <img src="docs/images/invite.webp" alt="The page a friend sees when opening a join link" width="230"><br><b>Friends with roles, and the page your join link opens</b></p>
 
 ## Server types
 
@@ -70,7 +73,7 @@ You need Windows 10 or 11 (64-bit) and enough memory for your server. 8 GB in th
 | Who | How |
 |---|---|
 | Same home | The address in the Network tab |
-| Java, anywhere | An `mclink://` link, opened with Kiln or the [TunnelCraft](https://github.com/Akira-official/TunnelCraft) mod |
+| Java, anywhere | The link in the **Network** tab. It opens as a page that explains how to join with Kiln. There is also an `mclink://` link for the [TunnelCraft](https://github.com/Akira-official/TunnelCraft) mod |
 | Bedrock, same home | Turn on **Bedrock and Java together** and use the address and port it shows |
 | Bedrock, anywhere | The same, with that port forwarded in your router. Cloudflare links carry Java players only |
 
@@ -78,16 +81,18 @@ Free links change each time a server starts. With a domain on Cloudflare you can
 
 ## Privacy and safety
 
-- Kiln collects nothing. It goes online to list and download what you ask for, to look for its own updates, and for the links and Discord posts you turn on.
+- Kiln collects nothing. It goes online to list and download what you ask for, to keep Java safe, to look for its own updates, and for the links and Discord posts you turn on.
 - Updates are checked against a key built into the app. One that isn't signed by the publisher is thrown away.
 - Webhooks and tunnel tokens are encrypted with your Windows account.
 - The phone link works like a password. **New link** locks out every old one. Phones can't touch files, settings or backups.
+- There is no account server. Your friends list is one file on your PC. If you use Google sign-in, Google tells your PC a friend's name and email address, and nobody else.
+- A host can't send you programs. Your Kiln looks up every mod on Modrinth itself and downloads it from there.
 
 Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ## Good to know
 
-Kiln is young. Starting, stopping, links, Geyser start-up and phone control were tested with real server software, but joining with every type and version has not been. Please [open an issue](https://github.com/Akira-official/Kiln/issues) if something is off.
+Kiln is young. Starting, stopping, links, Geyser start-up, phone control and setting up Fabric and NeoForge for friends were tested with real server software, but joining with every type and version has not been. Please [open an issue](https://github.com/Akira-official/Kiln/issues) if something is off.
 
 ## Build it yourself
 

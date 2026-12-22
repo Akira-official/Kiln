@@ -92,7 +92,7 @@ pub fn news(s: &Server, seen: &mut Seen, view: &Value) -> Vec<(String, u32)> {
     let (d, mut out) = (&s.discord, vec![]);
     let phase = view["phase"].as_str().unwrap_or("").to_string();
     let players: HashSet<String> = view["players"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(String::from)).collect();
-    let link = view["tunnel"]["live"]["link"].as_str().unwrap_or("").to_string();
+    let link = view["tunnel"]["live"]["page"].as_str().filter(|p| !p.is_empty()).or(view["tunnel"]["live"]["link"].as_str()).unwrap_or("").to_string();
     if phase != seen.phase {
         match phase.as_str() {
             "running" if d.status => out.push(("**Online.** Come and play.".into(), 0x4fb477)),

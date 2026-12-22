@@ -62,6 +62,7 @@ pub struct Engine {
     /// Kiln is quitting: nothing may start again.
     closing: AtomicBool,
     sink: Box<dyn Fn(&str, Value) + Send + Sync>,
+    pub people: crate::people::People,
     /// Tests run a stand-in program instead of Java.
     pub java_override: Option<PathBuf>,
 }
@@ -123,7 +124,7 @@ fn check_memory(mb: u32) -> Res<()> {
 
 impl Engine {
     pub fn new(home: PathBuf, sink: Box<dyn Fn(&str, Value) + Send + Sync>) -> Arc<Self> {
-        Arc::new(Engine { store: Store { home }, live: Default::default(), busy: Default::default(), tunnels: Default::default(), crashes: Default::default(), seen: Default::default(), joined: Default::default(), closing: AtomicBool::new(false), sink, java_override: None })
+        Arc::new(Engine { people: crate::people::People::open(&home), store: Store { home }, live: Default::default(), busy: Default::default(), tunnels: Default::default(), crashes: Default::default(), seen: Default::default(), joined: Default::default(), closing: AtomicBool::new(false), sink, java_override: None })
     }
 
     pub fn emit(&self, name: &str, v: Value) { (self.sink)(name, v) }
@@ -250,7 +251,7 @@ impl Engine {
         let game = made.exact.unwrap_or(if kind.egg().family == Family::Java && kind.egg().from != From::Own { version.clone() } else { String::new() });
         let s = Server {
             id: id.into(), name, kind, version, memory_mb: n.memory_mb, port, java: made.java, seed: n.seed.trim().into(), backup_hours: 6, backup_keep: 5,
-            early_build: made.early_build, created: now(), launch: made.launch, build: made.build, game, pack: n.pack_name.chars().take(80).collect(),
+            early_build: made.early_build, created: now(), launch: made.launch, build: made.build, game, pack: n.pack_name.chars().take(80).collect(), pack_id: n.pack,
             start: Startup { server_args: if kind.egg().from == From::Own { "nogui".into() } else { String::new() }, ..Default::default() },
             tasks: vec![], crossplay: Default::default(), discord: Default::default(), tunnel: Default::default(), cover: n.cover,
         };
@@ -295,6 +296,7 @@ impl Engine {
             let same = crate::crossplay::way(kind).map(|w| w.config) == was.as_ref().map(|w| w.config);
             if !same { crate::crossplay::remove(&dir, was.as_ref().unwrap()); s.crossplay = Default::default(); }
         }
+        s.pack_id.clear(); // friends now need this version's mods, not the pack's
         self.store.save(&s)?;
         self.changed(id);
         Ok(self.view(&s))
@@ -337,6 +339,7 @@ impl Engine {
         trash::delete(self.store.dir(id)).say("Could not move the server to the Recycle Bin")?;
         self.live.lock().unwrap().remove(id);
         crate::doctor::forget(self, id);
+        self.people.forget_server(id);
         Ok(())
     }
 
@@ -525,6 +528,21 @@ impl Engine {
         if let Some(t) = self.tunnels.lock().unwrap().get(id) { t.set_secret(&s.tunnel.secret) }
         self.changed(id);
         Ok(())
+    }
+
+    /// Once a day, bring Java up to date. A server that is on keeps its Java until it next starts.
+    pub fn java_watch(self: &Arc<Self>) {
+        std::thread::sleep(Duration::from_secs(25));
+        let mut told = vec![];
+        loop {
+            let r = sources::update_java(&self.store.home);
+            if let Ok(j) = &r {
+                let on: Vec<String> = self.store.list().iter().filter(|s| self.phase(&s.id).is_up() && j.waiting.contains(&crate::launch::java_of(s))).map(|s| s.name.clone()).collect();
+                if !on.is_empty() && told != on { self.emit("notice", json!({ "text": format!("A safer Java is ready. Restart {} to use it.", on.join(", ")) })); told = on; }
+            }
+            // Offline or busy: look again sooner.
+            std::thread::sleep(Duration::from_secs(if r.is_ok() { 86400 } else { 3600 }));
+        }
     }
 
     // ---- phone -------------------------------------------------------------

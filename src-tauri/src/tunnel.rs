@@ -60,7 +60,9 @@ impl Link {
     fn usual_port(&self) -> u16 { if self.local() { 80 } else { 443 } }
     pub fn parse(s: &str) -> Res<Link> {
         let s = s.trim();
-        let rest = s.get(..9).filter(|p| p.eq_ignore_ascii_case("mclink://")).map(|_| &s[9..]).ok_or("A join link starts with mclink://")?;
+        // The same link as a web page, for friends who open it in a browser.
+        if let Some((host, token)) = s.get(..8).filter(|p| p.eq_ignore_ascii_case("https://")).and_then(|_| s[8..].split_once("/#")) { return Link::parse(&format!("mclink://{host}/{token}")) }
+        let rest = s.get(..9).filter(|p| p.eq_ignore_ascii_case("mclink://")).map(|_| &s[9..]).ok_or("A join link starts with https:// or mclink://")?;
         let (at, token) = rest.split_once('/').ok_or("That link is incomplete. Copy the whole link and try again.")?;
         let (host, port) = match at.split_once(':') { Some((h, p)) => (h, Some(p.parse::<u16>().ok().filter(|p| *p > 0).ok_or("The port in that link is not valid.")?)), None => (at, None) };
         let mut l = Link { host: host.to_lowercase(), port: 0, token: token.trim_end_matches('/').into() };
@@ -68,6 +70,11 @@ impl Link {
         if !is_token(&l.token) { return Err("The secret part of that link is cut off or mistyped.".into()) }
         l.port = port.unwrap_or(l.usual_port());
         Ok(l)
+    }
+    /// Ask the host's Kiln something. Nothing comes back from hosts that do not run Kiln.
+    pub(crate) fn fetch(&self, path: &str) -> Option<Value> {
+        let r = sources::agent().get(format!("{}://{}:{}{path}", if self.local() { "http" } else { "https" }, self.host, self.port)).config().https_only(!self.local()).max_redirects(0).build().header("authorization", &format!("Bearer {}", self.token)).call();
+        r.ok()?.body_mut().with_config().limit(1 << 20).read_json().ok()
     }
     fn url(&self) -> String { format!("{}://{}:{}/{}", if self.local() { "ws" } else { "wss" }, self.host, self.port, self.token) }
 }
@@ -213,6 +220,9 @@ pub struct Tunnel { bridge: Arc<Bridge>, state: Mutex<State>, stop: watch::Sende
 impl Tunnel {
     pub fn view(&self) -> Value {
         let mut v = serde_json::to_value(&*self.state.lock().unwrap()).unwrap_or_default();
+        // What to send to friends: a page that explains itself and sets up their mods.
+        let l = v["link"].as_str().and_then(|l| Link::parse(l).ok()).filter(|_| !self.phone);
+        v["page"] = json!(l.map(|l| format!("https://{}/#{}", l.host, l.token)).unwrap_or_default());
         v["connections"] = json!(self.bridge.active.load(Relaxed));
         v["bytes"] = json!(self.bridge.bytes.load(Relaxed));
         v
@@ -236,6 +246,19 @@ pub fn open(e: &Arc<Engine>, id: &str, game: u16, set: Settings) -> Arc<Tunnel> 
     t
 }
 
+/// Looks at a request without taking it. When in doubt it is Minecraft's, whose door checks everything itself.
+async fn is_page(s: &TcpStream) -> bool {
+    let mut b = [0u8; 8192];
+    for _ in 0..100 {
+        let n = match timeout(Duration::from_secs(5), s.peek(&mut b)).await { Ok(Ok(n)) if n > 0 => n, _ => return false };
+        let t = String::from_utf8_lossy(&b[..n]).to_lowercase();
+        if t.contains("\r\n\r\n") { return !t.contains("\r\nupgrade: websocket") }
+        if n == b.len() { return false }
+        sleep(Duration::from_millis(30)).await;
+    }
+    false
+}
+
 async fn supervise(e: Arc<Engine>, id: String, t: Arc<Tunnel>, set: Settings, mut stopped: watch::Receiver<bool>) {
     let say = |state: &'static str, link: String, error: String| { *t.state.lock().unwrap() = State { state, link, error, percent: 0 }; e.changed(&id); };
     let work = async {
@@ -244,11 +267,15 @@ async fn supervise(e: Arc<Engine>, id: String, t: Arc<Tunnel>, set: Settings, mu
             Err(_) => { say("failed", String::new(), format!("Port {} is taken by another program.", set.bridge_port)); return }
         };
         let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-        let (b, e2, phone) = (t.bridge.clone(), e.clone(), t.phone);
+        let (b, e2, id2, phone) = (t.bridge.clone(), e.clone(), id.clone(), t.phone);
         let doors = async move { loop {
             match listener.accept().await {
                 Ok((s, _)) if phone => { tokio::spawn(crate::phone::serve(e2.clone(), b.clone(), s)); }
-                Ok((s, _)) => { tokio::spawn(b.clone().serve(s)); }
+                Ok((s, _)) => {
+                    let (b, e, id) = (b.clone(), e2.clone(), id2.clone());
+                    // Minecraft comes in through a WebSocket. Anything else is a browser, or a Kiln asking which mods to get.
+                    tokio::spawn(async move { if is_page(&s).await { crate::phone::page(e, b, id, s).await } else { b.serve(s).await } });
+                }
                 Err(_) => sleep(Duration::from_millis(100)).await,
             }
         } };
@@ -456,6 +483,7 @@ mod tests {
         let s = format!("mclink://quiet-river.trycloudflare.com/{t}");
         assert_eq!(Link::parse(&format!("  {}/ ", s.replace("mclink", "MCLINK"))).unwrap().to_string(), s);
         assert_eq!(Link::parse(&format!("mclink://127.0.0.1:9000/{t}")).unwrap().url(), format!("ws://127.0.0.1:9000/{t}"));
-        for bad in ["https://x.com/abc", "mclink://x.com", &format!("mclink://-x.com/{t}"), "mclink://x.com/short", &format!("mclink://x.com:0/{t}"), &format!("mclink://user@x.com/{t}"), &format!("mclink://x.com/a/{t}")] { assert!(Link::parse(bad).is_err(), "{bad}") }
+        assert_eq!(Link::parse(&format!("https://quiet-river.trycloudflare.com/#{t}")).unwrap().to_string(), s);
+        for bad in ["https://x.com/abc", "http://x.com/#abc", &format!("https://x.com:0/#{t}"), &format!("https://x.com/a/#{t}"), "mclink://x.com", &format!("mclink://-x.com/{t}"), "mclink://x.com/short", &format!("mclink://x.com:0/{t}"), &format!("mclink://user@x.com/{t}"), &format!("mclink://x.com/a/{t}")] { assert!(Link::parse(bad).is_err(), "{bad}") }
     }
 }

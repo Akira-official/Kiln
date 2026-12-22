@@ -24,7 +24,7 @@ export const fill = (el, ...kids) => (el.replaceChildren(...real(kids)), el);
 const ICONS = {
   home: "M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z", plus: "M12 5v14M5 12h14", link: "M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1-1",
   gear: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5", play: "M8 5.500v13l10.500-6.500z", stop: "M7 7h10v10H7z", redo: "M19 12a7 7 0 1 1-2.200-5.100M19 4v4h-4", copy: "M9 9h10v10H9zM15 9V5H5v10h4", folder: "M3.500 18.500v-13h6l2 2.500h9v10.500z",
-  phone: "M7.500 3h9v18h-9zM11 18h2", spark: "M12 4v5M12 15v5M4 12h5M15 12h5",
+  people: "M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7M2.500 20c0-3.600 2.900-6 6.500-6s6.500 2.400 6.500 6M16 4.300a3.500 3.500 0 0 1 0 6.400M18 14.400c2.100.8 3.500 2.900 3.500 5.600", phone: "M7.500 3h9v18h-9zM11 18h2", spark: "M12 4v5M12 15v5M4 12h5M15 12h5",
   file: "M6 3.500h8l4 4v13H6zM14 3.500v4h4", pen: "M5 19l1-4L16.500 4.500l3 3L9 18zM14 7l3 3", bin: "M5 7h14M9.500 7V4.500h5V7M7 7l1 12.500h8L17 7", next: "M9.500 6l6 6-6 6", up: "M12 19V5M6 11l6-6 6 6", box: "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8", close: "M6 6l12 12M18 6L6 18", down: "M12 4v12M6.500 11l5.500 5.500 5.500-5.500M5 20h14",
 };
 export function icon(name) {

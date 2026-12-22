@@ -389,6 +389,9 @@ fn run(java: &Path, args: &[&str], dir: &Path, step: Step) -> Res<()> {
     if ok { Ok(()) } else { Err(format!("It said: {}", err.lines().rev().find(|l| !l.trim().is_empty() && !l.starts_with([' ', '\t'])).unwrap_or(&last))) }
 }
 
+/// The only places Modrinth lets packs download from.
+pub const PACK_SITES: [&str; 4] = ["https://cdn.modrinth.com/", "https://github.com/", "https://raw.githubusercontent.com/", "https://gitlab.com/"];
+
 // ---- modpacks ------------------------------------------------------------
 
 pub fn pack_search(query: &str) -> Res<Value> {
@@ -428,8 +431,7 @@ pub fn install_pack(home: &Path, version_id: &str, dir: &Path, step: Step) -> Re
             let path = safe_path(dir, f["path"].as_str().unwrap_or(""))?;
             if let Some(p) = path.parent() { fs::create_dir_all(p).say("Could not make a folder")? }
             let url = text(&f["downloads"][0])?;
-            // The only places Modrinth lets packs download from.
-            if !["https://cdn.modrinth.com/", "https://github.com/", "https://raw.githubusercontent.com/", "https://gitlab.com/"].iter().any(|h| url.starts_with(h)) { return Err("The pack points to a download site that is not allowed.".into()) }
+            if !PACK_SITES.iter().any(|h| url.starts_with(h)) { return Err("The pack points to a download site that is not allowed.".into()) }
             download(&url, &path, Sum::Sha1(text(&f["hashes"]["sha1"])?), &|_, _| {})?;
         }
         for o in ["overrides", "server-overrides"] { if tmp.join(o).is_dir() { copy_tree(&tmp.join(o), dir)? } }
@@ -465,6 +467,54 @@ pub fn copy_tree(from: &Path, to: &Path) -> Res<()> {
         if k.is_dir() { copy_tree(&e.path(), &to.join(e.file_name()))? } else if k.is_file() { fs::copy(e.path(), to.join(e.file_name())).say("Could not copy a file")?; }
     }
     Ok(())
+}
+
+/// The newest stable loader for a Minecraft version.
+pub fn newest_loader(loader: &str, mc: &str) -> Res<String> {
+    let none = || format!("There is no {loader} for Minecraft {mc}.");
+    match loader {
+        "fabric" => newest_stable(&json("https://meta.fabricmc.net/v2/versions/loader", &[])?),
+        "quilt" => arr(&json("https://meta.quiltmc.org/v3/versions/loader", &[])?).filter_map(|x| x["version"].as_str()).find(|v| is_release(v)).map(String::from).ok_or_else(none),
+        "forge" => forge_builds()?.into_iter().filter(|b| b.0 == mc).max_by_key(|b| order(&b.1)).and_then(|b| b.1.split_once('-').map(|x| x.1.to_string())).ok_or_else(none),
+        _ => { let all: Vec<String> = neo_versions()?.into_iter().filter(|v| neo_minecraft(v).as_deref() == Some(mc)).collect(); all.iter().filter(|v| !v.contains('-')).max_by_key(|v| order(v)).or(all.iter().max_by_key(|v| order(v))).cloned().ok_or_else(none) }
+    }
+}
+
+/// Add a mod loader to a player's Minecraft. Gives back the version to pick in the launcher.
+pub fn client_loader(home: &Path, minecraft: &Path, loader: &str, version: &str, mc: &str, say: &dyn Fn(&str)) -> Res<String> {
+    check_version(version)?; check_version(mc)?;
+    let ready = |id: &str| minecraft.join("versions").join(id).join(format!("{id}.json"));
+    if loader == "fabric" || loader == "quilt" {
+        let v = json(&if loader == "fabric" { format!("https://meta.fabricmc.net/v2/versions/loader/{mc}/{version}/profile/json") } else { format!("https://meta.quiltmc.org/v3/versions/loader/{mc}/{version}/profile/json") }, &[])?;
+        let id = text(&v["id"])?;
+        check_version(&id)?;
+        let to = ready(&id);
+        fs::create_dir_all(to.parent().unwrap()).say("Could not add the loader to Minecraft")?;
+        crate::store::write_safely(&to, &serde_json::to_vec_pretty(&v).map_err(|x| x.to_string())?)?;
+        return Ok(id);
+    }
+    let (url, sum) = if loader == "forge" { let u = format!("{FORGE}/{mc}-{version}/forge-{mc}-{version}-installer.jar"); let s = Sum::Sha1(page(&format!("{u}.sha1"))?.trim().into()); (u, s) }
+        else { let u = format!("{NEO}/{version}/neoforge-{version}-installer.jar"); let s = Sum::Sha256(page(&format!("{u}.sha256"))?.trim().into()); (u, s) };
+    let work = home.join("cache").join(format!("{loader}-{version}"));
+    fs::create_dir_all(&work).say("Could not make a folder")?;
+    let r = (|| {
+        let tool = work.join("installer.jar");
+        download(&url, &tool, sum, &|_, _| {})?;
+        let id = {
+            use std::io::Read;
+            let mut z = zip::ZipArchive::new(fs::File::open(&tool).say("Could not open the installer")?).say("The installer is damaged")?;
+            let mut read = |n: &str| { let mut s = String::new(); z.by_name(n).ok()?.read_to_string(&mut s).ok()?; serde_json::from_str::<Value>(&s).ok() };
+            read("version.json").and_then(|v| v["id"].as_str().map(String::from)).or_else(|| read("install_profile.json").and_then(|v| v["versionInfo"]["id"].as_str().map(String::from))).ok_or("The installer does not say what it installs.")?
+        };
+        check_version(&id)?;
+        if ready(&id).exists() { return Ok(id) }
+        let java = ensure_java(home, java_for(mc).max(17), &|_, _| {})?;
+        let at = minecraft.to_string_lossy().into_owned();
+        run(&java, &["-jar", "installer.jar", "--installClient", &at], &work, &|_, _, _, l| say(l)).map_err(|e| format!("{loader} could not be added by itself. Save the mod pack from the link's web page and open it in the Modrinth App instead. {e}"))?;
+        if ready(&id).exists() { Ok(id) } else { Err(format!("The {loader} installer finished but added nothing.")) }
+    })();
+    let _ = fs::remove_dir_all(&work);
+    r
 }
 
 /// Is the right Java already here?

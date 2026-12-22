@@ -11,6 +11,9 @@ const plain = (f) => Buffer.from(fs.readFileSync(f, "utf8"), "base64").toString(
 const key = path.join(os.homedir(), ".kiln-signing", "kiln.key");
 if (!fs.existsSync(key)) { fs.mkdirSync(path.dirname(key), { recursive: true }); tauri("signer", "generate", "--ci", "-p", secret, "-w", key); console.log("\nBack up " + key + " somewhere safe. Never share it.\n"); }
 fs.writeFileSync(path.join(core, "updates.json"), JSON.stringify({ repo, publicKey: plain(key + ".pub").trim() }, null, 2) + "\n");
+// Google sign-in, if set up. These two values identify the app and are part of every copy, but they stay out of the code on GitHub.
+const g = path.join(os.homedir(), ".kiln-signing", "google.json");
+if (fs.existsSync(g)) { const { clientId, clientSecret } = JSON.parse(fs.readFileSync(g, "utf8")); process.env.KILN_GOOGLE_ID = clientId; process.env.KILN_GOOGLE_SECRET = clientSecret; } else console.log("Building without Google sign-in: " + g + " is not there.");
 tauri("build");
 const { version } = JSON.parse(fs.readFileSync(path.join(core, "tauri.conf.json"), "utf8")), name = `Kiln_${version}_x64-setup.exe`;
 const out = path.join(root, "release", "v" + version), made = path.join(process.env.CARGO_TARGET_DIR || path.join(core, "target"), "release", "bundle", "nsis", name);

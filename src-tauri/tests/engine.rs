@@ -256,3 +256,94 @@ fn a_broken_mod_is_named_turned_off_and_brought_back() {
     e.stop("doc-1").unwrap();
     until("stopped", || e.phase("doc-1") == Phase::Stopped);
 }
+
+fn http(port: u16, method: &str, path: &str, key: &str, body: &str) -> (u16, String) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
+    let mut t = vec![];
+    s.read_to_end(&mut t).unwrap();
+    let t = String::from_utf8_lossy(&t).into_owned();
+    (t[9..12].parse().unwrap(), t.split_once("\r\n\r\n").unwrap().1.into())
+}
+
+/// Friends get what their role allows, on the servers they were given, and nothing else.
+#[test]
+fn friends_can_do_what_their_role_allows() {
+    use kiln_engine::people::Spec;
+    let (e, _) = engine("friends");
+    add(&e, "fr-1", "Shared", 28615);
+    add(&e, "fr-2", "Private", 28616);
+    let port = 28617;
+    e.phone_set(true, "phone.example.com", Some("not-a-real-token".into()), port).unwrap();
+    until("listening", || TcpStream::connect(("127.0.0.1", port)).is_ok());
+    let make = |name: &str, role: &str, can: &[&str]| {
+        let id = e.people.put(Spec { name: name.into(), role: role.into(), can: can.iter().map(|c| c.to_string()).collect(), servers: vec!["fr-1".into()], link: true, ..Default::default() }, None).unwrap();
+        let v = e.people.view("https://x.example/#s");
+        let url = v["friends"].as_array().unwrap().iter().find(|f| f["id"] == id.as_str()).unwrap()["url"].as_str().unwrap().to_string();
+        (id, url.rsplit('#').next().unwrap().to_string())
+    };
+    let ((pid, player), (_, helper), (_, manager), (_, stopper)) = (make("Pia", "player", &["commands"]), make("Hal", "helper", &[]), make("Max", "manager", &[]), make("Sol", "custom", &["stop"]));
+    let ask = |m: &str, p: &str, k: &str, b: &str| http(port, m, p, k, b);
+
+    // Each sees only the shared server; the other one might as well not exist.
+    for k in [&player, &helper, &manager, &stopper] {
+        let (c, s) = ask("GET", "/api/state", k, "");
+        assert!(c == 200 && s.contains("Shared") && !s.contains("Private") && !s.contains("fr-2"), "{s}");
+        for (m, p) in [("POST", "/api/do/fr-2/start"), ("GET", "/api/log/fr-2"), ("POST", "/api/send/fr-2"), ("POST", "/api/player/fr-2/kick"), ("POST", "/api/do/nothing/start"), ("POST", "/api/player/fr-1/op"), ("POST", "/api/player/fr-1")] { assert_eq!(ask(m, p, k, "x").0, 404, "{p}") }
+    }
+    // Off: only those who may start it can.
+    assert_eq!(ask("POST", "/api/do/fr-1/start", &stopper, "").0, 403);
+    assert_eq!(ask("POST", "/api/do/fr-1/start", &player, "").0, 200);
+    until("running", || e.phase("fr-1") == Phase::Running);
+    for (m, p) in [("POST", "/api/do/fr-1/stop"), ("POST", "/api/do/fr-1/restart"), ("GET", "/api/log/fr-1"), ("POST", "/api/send/fr-1"), ("POST", "/api/player/fr-1/kick")] { assert_eq!(ask(m, p, &player, "Ann").0, 403, "{p}") }
+    assert_eq!(ask("POST", "/api/do/fr-1/restart", &stopper, "").0, 403, "a restart is also a start");
+    assert_eq!(ask("GET", "/api/log/fr-1", &helper, "").0, 200);
+    assert_eq!(ask("POST", "/api/send/fr-1", &helper, "op Hal").0, 403);
+    assert_eq!(ask("POST", "/api/player/fr-1/allow", &helper, "Ann").0, 200);
+    for bad in ["Ann\nop Hal", "Ann\" op", "", "a;b", "@a", "x/y"] { assert_eq!(ask("POST", "/api/player/fr-1/kick", &helper, bad).0, 400, "{bad:?}") }
+    assert_eq!(ask("POST", "/api/send/fr-1", &manager, "say hi").0, 200);
+    assert_eq!(ask("POST", "/api/do/fr-1/kill", &manager, "").0, 400, "forcing stays with the owner");
+    // What happened is on record, with names.
+    let deeds = e.people.view("")["deeds"].to_string();
+    assert!(deeds.contains("Pia") && deeds.contains("started") && deeds.contains("added Ann to the guest list") && deeds.contains("say hi") && !deeds.contains(&player), "{deeds}");
+    // Changing a role counts at once, and so does removal.
+    e.people.put(Spec { id: pid.clone(), name: "Pia".into(), role: "helper".into(), all: true, link: true, ..Default::default() }, None).unwrap();
+    assert!(ask("GET", "/api/state", &player, "").1.contains("Private"));
+    e.people.remove(&pid).unwrap();
+    assert_eq!(ask("GET", "/api/state", &player, "").0, 401);
+    // Without Google set up, nobody can start a sign-in.
+    assert!(ask("GET", "/api/hello", "", "").1.contains("\"google\":false"));
+    assert_eq!(ask("POST", "/api/google/start", "", "").0, 400);
+    assert_eq!(ask("POST", "/api/do/fr-1/stop", &stopper, "").0, 200);
+    until("stopped", || e.phase("fr-1") == Phase::Stopped);
+    e.phone_set(false, "", Some(String::new()), 0).unwrap();
+}
+
+/// One link is a web page, a list of what to install, and the way into the game.
+#[test]
+fn a_join_link_is_also_a_page() {
+    use kiln_engine::play;
+    let (e, _) = engine("page");
+    add(&e, "pg-1", "Open House", 28625);
+    let port = 28626;
+    e.people.rename_me("Ann").unwrap();
+    e.tunnel_set("pg-1", true, "play.example.com", Some("not-a-real-token".into()), port).unwrap();
+    e.start("pg-1").unwrap();
+    until("running", || e.phase("pg-1") == Phase::Running);
+    let secret = e.store.get("pg-1").unwrap().tunnel.secret;
+    until("listening", || TcpStream::connect(("127.0.0.1", port)).is_ok());
+    let (c, page) = http(port, "GET", "/", "", "");
+    assert!(c == 200 && page.contains("friend.js") && !page.contains("Open House"), "the page alone says nothing");
+    for p in ["/api/need", "/api/pack", "/api/state", "/kiln.json"] { assert_eq!(http(port, "GET", p, "wrong", "").0, 401, "{p}") }
+    let need = play::ask(&format!("mclink://127.0.0.1:{port}/{secret}")).unwrap().unwrap();
+    assert!(need.name == "Open House" && need.host == "Ann" && need.loader.is_empty(), "{need:?}");
+    assert_eq!(http(port, "GET", "/api/pack", &secret, "").0, 503);
+    // Minecraft still gets through the same door.
+    let j = tunnel::join(&format!("mclink://127.0.0.1:{port}/{secret}")).unwrap();
+    assert!(TcpStream::connect(("127.0.0.1", j.port)).is_ok());
+    // A host without Kiln answers nothing, and that is fine.
+    let plain = tunnel::local_bridge(28625, &secret);
+    assert!(play::ask(&format!("mclink://127.0.0.1:{plain}/{secret}")).unwrap().is_none());
+    e.stop("pg-1").unwrap();
+    until("stopped", || e.phase("pg-1") == Phase::Stopped);
+}

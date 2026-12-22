@@ -1,6 +1,7 @@
 import { $, ask, busy, call, copy, fill, flip, frame, gb, h, icon, listen, oops, plural, sheet, size, toast } from "./kit.js";
 import { drawMake, onProgress } from "./make.js";
 import { drawDoctor } from "./doctor.js";
+import { drawPeople, loadPeople, peopleWaiting, readyMods } from "./people.js";
 import { drawPhone, loadUpdate, showUpdate, updateCard, updateWaiting } from "./extras.js";
 import { TABS, addLines, drawTab, onServer } from "./tabs.js";
 
@@ -32,7 +33,7 @@ export function drawRail() {
   const top = $("#rail ul")?.scrollTop;
   fill($("#rail"),
     h("button", { className: "btn hot", onclick: () => go("make") }, icon("plus"), "New server"),
-    nav("home", "home", "All servers"), nav("join", "link", "Join with a link"), nav("phone", "phone", "Phone control"),
+    nav("home", "home", "All servers"), nav("join", "link", "Join with a link"), nav("people", "people", peopleWaiting() ? `Friends (${peopleWaiting()} waiting)` : "Friends"), nav("phone", "phone", "Phone control"),
     h("h2", {}, "Your servers"),
     h("ul", {}, S.servers.length ? S.servers.map((s) => h("li", {}, h("button", { className: `srv ${s.phase} ${isUp(s) ? "" : "off"}`, "aria-current": String(S.page === "server" && s.id === S.open), onclick: () => go("server", s.id) },
       cover(s, true, { className: "thumb" }), h("span", { className: "grow" }, h("b", { className: "cut" }, s.name), h("small", {}, h("i", { className: "dot" }), s.phase === "running" && s.players.length ? `${plural(s.players.length, "player")} on` : WORDS[s.phase]))))) : h("li", { className: "small soft", style: { padding: "4px 10px" } }, "Nothing here yet.")),
@@ -54,7 +55,7 @@ export function drawMain() {
   clearInterval(S.timer);
   if (S.page === "server" && !now()) S.page = "home";
   $("#main").scrollTop = 0;
-  ({ home: drawHome, make: drawMake, join: drawJoin, phone: drawPhone, settings: drawSettings, server: drawServer })[S.page]();
+  ({ home: drawHome, make: drawMake, join: drawJoin, phone: drawPhone, people: drawPeople, settings: drawSettings, server: drawServer })[S.page]();
 }
 
 // ---- starting and stopping ----------------------------------------------------
@@ -153,16 +154,24 @@ async function drawJoin() {
   const show = (all) => { list.hidden = !all.length; fill(list, all.map((j) => h("div", { className: "item" }, h("div", { className: "pic" }, icon("link")),
     h("div", { className: "grow" }, h("p", {}, "In Minecraft, choose Multiplayer, Direct Connection, and join"), h("b", { className: "copyable" }, `127.0.0.1:${j.port}`), h("p", { className: "cut" }, j.link.replace(/[^/]+$/, "…"))),
     h("button", { className: "btn slim", onclick: () => copy(`127.0.0.1:${j.port}`, "Address copied.") }, icon("copy"), "Copy"), h("button", { className: "btn slim", onclick: () => call("join_close", { port: j.port }).then(show, oops) }, "Disconnect")))); };
-  const link = h("input", { type: "text", placeholder: "mclink://…", "aria-label": "Join link", spellcheck: false, autocomplete: "off" });
+  const hint = h("p", { role: "status" });
+  const link = h("input", { type: "text", placeholder: "Paste the link here", "aria-label": "Join link", spellcheck: false, autocomplete: "off" });
   fill($("#main"), h("div", { className: "page", style: { "max-width": "860px" } },
-    h("div", { className: "head" }, h("div", {}, h("h1", {}, "Join with a link"), h("p", {}, "Someone sent you a link that starts with mclink:// ? Paste it here, then join from Minecraft Java Edition. You don't need any mod."))),
+    h("div", { className: "head" }, h("div", {}, h("h1", {}, "Join with a link"), h("p", {}, "Paste the link a friend sent you. If their server has mods, Kiln sets those up too."))),
     h("form", { className: "row", onsubmit: async (e) => {
       e.preventDefault();
       if (!link.value.trim()) return link.focus();
-      const all = await busy($("button", e.currentTarget), "Connecting…", () => call("join_open", { link: link.value }));
-      if (all) { link.value = ""; show(all); toast("Connected. Join from Minecraft with the address below."); }
+      const text = link.value, btn = $("button", e.currentTarget);
+      const all = await busy(btn, "Connecting…", () => call("join_open", { link: text }));
+      if (!all) return;
+      link.value = ""; show(all); S.profile = "";
+      const port = all[all.length - 1].port, need = await busy(btn, "Checking mods…", () => call("join_look", { link: text }));
+      if (need?.game) fill(hint, `Use Minecraft ${need.game}.`);
+      await readyMods(text, need, port);
+      if (S.profile || (need?.loader && need.state === "ready")) fill(hint, h("b", {}, "Now: "), `restart the Minecraft Launcher, pick "${S.profile || need.name + " (Kiln)"}", press Play, then join ${need.name} from Multiplayer. If it isn't listed, use Direct Connection with the address above.`);
+      else toast("Connected. Join from Minecraft with the address below.");
     } }, h("div", { className: "grow" }, link), h("button", { className: "btn hot" }, "Connect")),
-    list, h("p", { className: "small soft" }, "Keep Kiln running while you play. These links work with Kiln and with the TunnelCraft mod.")));
+    list, hint, h("p", { className: "small soft" }, "Keep Kiln running while you play. These links work with Kiln and with the TunnelCraft mod.")));
   show(await call("join_list").catch(() => []));
 }
 
@@ -175,10 +184,10 @@ async function drawSettings() {
   fill($("#main"), h("div", { className: "page", style: { "max-width": "860px" } }, h("h1", {}, "Kiln settings"),
     h("section", { className: "card", style: { "padding-block": "4px" } }, flip("Open Kiln when I sign in to Windows", "It stays in the tray, so schedules and servers set to start with Kiln can run.", a.atLogin, (on, el) => call("set_at_login", { on }).catch((e) => { el.checked = !on; oops(e); }))),
     updateCard(),
-    h("section", { className: "list" }, fact("Where everything is kept", a.home, h("button", { className: "btn slim", onclick: () => call("open_link", { which: "home" }).catch(oops) }, icon("folder"), "Open")), fact("Free space there", size(a.freeDisk)), fact("This PC's memory", `${gb(Math.round(a.totalMb / 1024) * 1024)}, ${gb(a.freeMb)} free now`), fact("Version", a.version)),
+    h("section", { className: "list" }, fact("Where everything is kept", a.home, h("button", { className: "btn slim", onclick: () => call("open_link", { which: "home" }).catch(oops) }, icon("folder"), "Open")), fact("Free space there", size(a.freeDisk)), a.javas.length > 0 && fact("Java", a.javas.map((j) => (j.waiting ? `${j.release || j.major} (update goes in when its servers restart)` : j.release || `${j.major}, checking for a newer one`)).join(", ") + ". Kiln keeps it up to date by itself."), fact("This PC's memory", `${gb(Math.round(a.totalMb / 1024) * 1024)}, ${gb(a.freeMb)} free now`), fact("Version", a.version)),
     h("section", { className: "card stack" }, h("h2", {}, "About Kiln"),
       h("p", { className: "soft" }, "Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft. The pictures in Kiln were made for it and contain nothing from the game."),
-      h("p", { className: "soft" }, "Kiln does not track you and shows no ads. It goes online to list and download what you ask for, to look for its own updates unless you turn that off, and for the links and Discord posts you turn on."),
+      h("p", { className: "soft" }, "Kiln does not track you and shows no ads. It goes online to list and download what you ask for, to keep Java safe, to look for its own updates unless you turn that off, and for the links and Discord posts you turn on."),
       h("p", { className: "soft" }, "Kiln is open source under the Apache License 2.0 and is made by Akira-official. Questions and problems: ", h("button", { className: "link", onclick: () => call("open_link", { which: "issues" }).catch(oops) }, "github.com/Akira-official/Kiln"), "."),
       h("p", { className: "soft" }, "Links follow the design of ", h("button", { className: "link", onclick: () => call("open_link", { which: "tunnelcraft" }).catch(oops) }, "TunnelCraft"), " (Apache License 2.0) and travel through Cloudflare. Type is Hanken Grotesk and JetBrains Mono (SIL Open Font License)."))));
 }
@@ -213,4 +222,4 @@ try {
 setInterval(() => document.hidden || pc(), 15000);
 if (S.servers.length === 1) { S.page = "server"; S.open = S.servers[0].id; }
 drawRail(); drawMain();
-loadUpdate();
+loadUpdate(); loadPeople();

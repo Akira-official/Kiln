@@ -2,7 +2,7 @@
 use kiln_engine::{update, 
     addons, backup, catalog::{self, Kind}, files, install,
     run::{self, Change, Engine, NewServer},
-    store, tasks, tunnel,
+    play, store, tasks, tunnel,
     Res, Say,
 };
 use serde_json::Value;
@@ -16,7 +16,7 @@ use tauri::{
 type E<'a> = State<'a, Arc<Engine>>;
 
 #[tauri::command(async)]
-fn about(e: E) -> Value { let mut v = run::about(&e.store.home); v["atLogin"] = at_login().into(); v }
+fn about(e: E) -> Value { let mut v = run::about(&e.store.home); v["atLogin"] = at_login().into(); v["javas"] = kiln_engine::sources::javas(&e.store.home).into(); v }
 #[tauri::command(async)]
 fn kinds() -> Value { catalog::list() }
 #[tauri::command(async)]
@@ -132,6 +132,39 @@ fn phone_set(e: E, on: bool, hostname: String, token: Option<String>, port: u16)
 #[tauri::command(async)]
 fn phone_renew(e: E) -> Res<()> { e.phone_renew() }
 #[tauri::command(async)]
+fn people(e: E) -> Value { kiln_engine::people::view(&e) }
+#[tauri::command(async)]
+fn person_save(e: E, spec: kiln_engine::people::Spec, ask: Option<String>) -> Res<()> { e.people.put(spec, ask.as_deref())?; kiln_engine::people::tell(&e); Ok(()) }
+#[tauri::command(async)]
+fn person_renew(e: E, id: String) -> Res<()> { e.people.renew(&id)?; kiln_engine::people::tell(&e); Ok(()) }
+#[tauri::command(async)]
+fn person_remove(e: E, id: String) -> Res<()> { e.people.remove(&id)?; kiln_engine::people::tell(&e); Ok(()) }
+#[tauri::command(async)]
+fn me_set(e: E, name: String) -> Res<()> { e.people.rename_me(&name)?; kiln_engine::people::tell(&e); Ok(()) }
+#[tauri::command(async)]
+fn me_out(e: E) -> Res<()> { e.people.sign_out()?; kiln_engine::people::tell(&e); Ok(()) }
+#[tauri::command(async)]
+fn google_start(e: E) -> Res<Value> { e.people.google_start(true) }
+#[tauri::command(async)]
+fn google_poll(e: E, ticket: String) -> Res<Value> { let v = e.people.google_poll(&ticket, true)?; if v["wait"] != true { kiln_engine::people::tell(&e) } Ok(v) }
+#[tauri::command(async)]
+fn pack_need(e: E, id: String) -> Res<Value> { Ok(serde_json::json!(play::need(&e, &id)?)) }
+/// Save the mod pack where the user says.
+#[tauri::command(async)]
+fn pack_save(e: E, id: String) -> Res<bool> {
+    let name: String = e.store.get(&id)?.name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
+    let b = play::mrpack(&e, &id)?;
+    let Some(to) = rfd::FileDialog::new().add_filter("Mod pack", &["mrpack"]).set_file_name(format!("{name}.mrpack")).save_file() else { return Ok(false) };
+    std::fs::write(to, b).say("Could not save the mod pack")?;
+    Ok(true)
+}
+#[tauri::command(async)]
+fn join_look(e: E, link: String) -> Res<Value> { play::look(&e.store.home, &minecraft(), &link) }
+#[tauri::command(async)]
+fn join_setup(e: E, link: String, port: u16) -> Res<Value> {
+    play::set_up(&e.store.home, &minecraft(), &link, port, &|stage, d, t, line| e.emit("progress", serde_json::json!({ "stage": stage, "percent": if t > 0 { d * 100 / t } else { 0 }, "line": line })))
+}
+#[tauri::command(async)]
 fn join_open(e: E, link: String) -> Res<Value> {
     let j = tunnel::join(&link)?;
     let mut all = e.joined.lock().unwrap();
@@ -215,6 +248,7 @@ fn open_link(e: E, which: String) -> Res<()> {
     let url = match which.as_str() {
         "eula" => "https://www.minecraft.net/eula",
         "issues" => "https://github.com/Akira-official/Kiln/issues",
+        "google" => "https://www.google.com/device",
         "tunnelcraft" => "https://github.com/Akira-official/TunnelCraft",
         "webhooks" => "https://support.discord.com/hc/en-us/articles/228383668",
         "cloudflare" => "https://one.dash.cloudflare.com/",
@@ -270,7 +304,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .invoke_handler(tauri::generate_handler![about, doctor_fix, doctor_undo, doctor_dismiss, kinds, servers, versions, pack_search, pack_versions, create, change, reinstall, delete, agree, start, stop, restart, kill, send, log, stats,
             props, set_props, addon_search, addon_list, addon_files, addon_install, addon_toggle, addon_remove, backups, backup_now, backup_restore, backup_delete,
-            files_list, file_read, file_write, file_make, file_rename, file_delete, file_import, file_extract, player_lists, tunnel_set, tunnel_renew, crossplay_set, discord_set, discord_test, update, update_check, update_get, update_choose, update_install, phone, phone_set, phone_renew, join_open, join_list, join_close,
+            files_list, file_read, file_write, file_make, file_rename, file_delete, file_import, file_extract, player_lists, tunnel_set, tunnel_renew, crossplay_set, discord_set, discord_test, update, update_check, update_get, update_choose, update_install, phone, phone_set, phone_renew, people, person_save, person_renew, person_remove, me_set, me_out, google_start, google_poll, pack_need, pack_save, join_look, join_setup, join_open, join_list, join_close,
             pick, cover_pick, cover, set_at_login, open_folder, open_link])
         .setup(|app| {
             let h = app.handle().clone();
@@ -280,6 +314,8 @@ fn main() {
             if let Some(j) = std::env::var_os("KILN_TEST_JAVA") { Arc::get_mut(&mut e).unwrap().java_override = Some(j.into()) }
             app.manage(e.clone());
             e.phone_apply();
+            let e3 = e.clone();
+            thread::spawn(move || e3.java_watch());
             let e2 = e.clone();
             thread::spawn(move || update::watch(e2));
             thread::spawn(move || tasks::watch(e));

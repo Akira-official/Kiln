@@ -34,3 +34,13 @@ node dev/release.mjs "First change" "Second change"
 ```
 
 It builds and signs into `release/`, and uploads nothing. Make a GitHub release with the tag `v` and the version, and attach the installer and `latest.json`. Every Kiln finds it within about six hours. The signing key stays in `.kiln-signing` in the maintainer's home folder and must never be shared or committed.
+
+## Google sign-in in your own build
+
+The code has no Google client in it, so your build shows personal links only. To add sign-in, create an OAuth client of the type **TVs and Limited Input devices** in the Google Cloud console, and put this in `google.json` in Kiln's data folder:
+
+```json
+{ "clientId": "…", "clientSecret": "…" }
+```
+
+Don't commit it.
