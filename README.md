@@ -53,7 +53,7 @@ Every Java server has a **Map** tab. See the world from above with your players 
 
 <table>
 <tr><td width="50%"><img src="docs/images/create.webp" alt="Choosing a server type"><br><b>Everything on one page</b></td><td width="50%"><img src="docs/images/servers.webp" alt="The list of servers"><br><b>All your servers at a glance</b></td></tr>
-<tr><td><img src="docs/images/map.webp" alt="The world map from above, with players"><br><b>Your world from above</b></td><td><img src="docs/images/friends.webp" alt="The Friends page"><br><b>Friends with roles</b></td></tr>
+<tr><td colspan="2"><img src="docs/images/map.webp" alt="The world map from above, with players"><br><b>Your world from above</b></td></tr>
 <tr><td><img src="docs/images/network.webp" alt="Network settings"><br><b>Every way in, in one place</b></td><td><img src="docs/images/plugins.webp" alt="Searching for plugins"><br><b>Plugins that fit your version</b></td></tr>
 <tr><td><img src="docs/images/cloud.webp" alt="Copies of servers in Google Drive"><br><b>Copies in your own Google Drive</b></td><td><img src="docs/images/light.webp" alt="Kiln in its light theme"><br><b>Light, dark or black</b></td></tr>
 </table>
