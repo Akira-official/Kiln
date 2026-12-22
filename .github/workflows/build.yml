@@ -18,7 +18,7 @@ jobs:
         working-directory: src-tauri
         run: |
           cargo build --locked --examples
-          cargo test --locked --lib --test engine --test drive
+          cargo test --locked --lib --test engine --test drive --test world
       - name: Build the app
         working-directory: src-tauri
         run: cargo build --locked --release
