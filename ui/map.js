@@ -71,8 +71,11 @@ export function tabMap() {
   function sparse() {
     const seen = new Map(); for (const m of tiles.values()) if (m.pic) seen.set(`${m.x},${m.z}`, m.land);
     let n = 0; for (const v of seen.values()) n += v;
-    hint.hidden = mode === "3d" || !world || seen.size < regions.size || n > 200 * 256; if (hint.hidden) return;
-    const t = isUp(now()) ? "Minecraft has only made a small part of this world so far. The map fills in as players explore." : "Minecraft has only made a small part of this world so far. Start the server and explore to fill in the map."; if (hint.textContent !== t) hint.textContent = t;
+    const g = data?.growing?.world === world?.key ? data?.growing : null, up = now()?.phase === "running";
+    hint.hidden = !world || (!g && (mode === "3d" || seen.size < regions.size || n > 200 * 256)); if (hint.hidden) return;
+    const can = up && world.key.includes(":") && !world.key.startsWith("folder:"), what = g ? "g" + g.done : String(can); if (hint.dataset.what === what) return; hint.dataset.what = what;
+    if (g) return fill(hint, h("span", {}, g.done ? `Making land around the start: ${Math.round(g.done / g.of * 100)}%` : "Making land around the start…"), h("progress", { max: g.of, value: g.done, "aria-label": "Land made" }));
+    return fill(hint, h("span", {}, can ? "Minecraft has only made a small part of this world so far." : "Minecraft has only made a small part of this world so far. Start the server to make more."), can && h("button", { className: "btn hot", onclick: (e) => busy(e.currentTarget, "Starting…", async () => { await call("map_grow", { id, world: world.key }); await refresh(); }) }, "Fill in around the start"));
   }
 
   // ---- people, the start point and pins ----
@@ -229,7 +232,7 @@ export function tabMap() {
     if (deepNow) { three.for = k; three.change({ mood: mood() }); three.world(land(), true); Object.assign(three.goal, { x: view.x, z: view.z }); three.snap(); } tool(); wake();
   }
   async function refresh() {
-    const v = await invoke("map_view"); if (!on()) return; const first = !world; data = v; data.worlds = v.worlds.filter((w) => w.regions.length || w === v.worlds[0]);
+    const v = await invoke("map_view"); if (!on()) return; const first = !world; data = v; queueMicrotask(sparse); data.worlds = v.worlds.filter((w) => w.regions.length || w === v.worlds[0]);
     const empty = !data.worlds.some((w) => w.regions.length); note.hidden = !empty; root.classList.toggle("none", empty);
     if (empty) { world = null; return fill(note, icon("map"), h("h2", {}, "No world here yet"), h("p", { className: "soft" }, isUp(now()) ? "The map fills in as the server saves the places people visit. That can take a few minutes." : "Start the server once. Its world appears here after the first save.")); }
     const names = data.worlds.map((w) => w.key).join(); setWorld(world?.key || opt["w" + id]);
@@ -241,7 +244,7 @@ export function tabMap() {
   let beat = 0; const timer = setInterval(async () => {
     if (!on()) { clearInterval(timer); eyes.disconnect(); paintAgain.disconnect(); document.removeEventListener("pointerlockchange", landed); if (world) seats.set(id + world.key, mode === "3d" && three ? { x: three.goal.x, z: three.goal.z, s: 2 } : { ...view }); ui.body.parentElement?.classList.remove("mapwide"); three?.end(); for (const m of tiles.values()) m.pic?.close(); tiles.clear(); call("map_rest").catch(() => {}); return; }
     if (document.hidden) return; beat++; const busyNow = now()?.phase === "running" && now().players.length;
-    if (busyNow) invoke("map_ask").catch(() => {}); if (busyNow || beat % 5 === 0) refresh().catch(() => {});
+    if (busyNow) invoke("map_ask").catch(() => {}); if (busyNow || data?.growing || beat % 5 === 0) refresh().catch(() => {});
   }, 2000);
   root.classList.add("busy"); if (now()?.phase === "running") invoke("map_ask").catch(() => {});
   refresh().catch(oops).finally(() => root.classList.remove("busy"));

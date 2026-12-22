@@ -276,3 +276,25 @@ fn every_kind_of_java_server_shows_its_worlds() {
     } }
     let _ = fs::remove_dir_all(home("kinds"));
 }
+
+#[test]
+fn land_is_made_around_the_start() {
+    let e = engine("grow"); let d = add(&e, "g-1", 28790);
+    let c = newest("minecraft:full"); let (mut head, mut body) = (vec![0u8; 8192], vec![]);
+    for i in 0..1024usize { let (at, n) = (body.len() / 4096 + 2, (c.len() + 5).div_ceil(4096)); head[i * 4..i * 4 + 4].copy_from_slice(&((at as u32) << 8 | n as u32).to_be_bytes()); head[4096 + i * 4..4100 + i * 4].copy_from_slice(&9u32.to_be_bytes()); body.extend((c.len() as u32 + 1).to_be_bytes()); body.push(3); body.extend(&c); body.resize(body.len().div_ceil(4096) * 4096, 0) }
+    head.extend(body); fs::write(d.join("grown.mca"), head).unwrap(); saved(&d.join("world/region"), &c, 2);
+    assert!(map::grow(&e, "g-1", OVER).is_err(), "not while it is off");
+    let up = || { e.start("g-1").unwrap(); let t = Instant::now(); while e.phase("g-1") != Phase::Running { assert!(t.elapsed().as_secs() < 15); sleep(Duration::from_millis(20)) } };
+    let off = || { e.stop("g-1").unwrap(); let t = Instant::now(); while e.phase("g-1").is_up() { assert!(t.elapsed().as_secs() < 15); sleep(Duration::from_millis(20)) } };
+    // Somebody keeps a place loaded: hands off.
+    fs::write(d.join("held.txt"), "").unwrap(); up(); assert!(map::grow(&e, "g-1", OVER).unwrap_err().contains("already keeps")); fs::remove_file(d.join("held.txt")).unwrap();
+    map::grow(&e, "g-1", OVER).unwrap(); assert!(map::grow(&e, "g-1", OVER).is_err(), "once at a time");
+    let t = Instant::now(); while !map::view(&e, "g-1").unwrap()["growing"].is_null() { assert!(t.elapsed().as_secs() < 30); sleep(Duration::from_millis(50)) }
+    let log = e.log("g-1"); let n = |w: &str| log.iter().filter(|l| l.contains(w)).count();
+    assert_eq!((n("forceload add"), n("forceload remove"), n("force load")), (4, 4, 0), "all let go again, quietly");
+    for (x, z) in [(-1, -1), (0, -1), (-1, 0), (0, 0)] { assert!(map::tile(&e, "g-1", OVER, x, z, 1).unwrap()[3] == 255) }
+    // A crash halfway is put right at the next start.
+    off(); let f = home("grow").join("maps/g-1/letgo.txt"); assert!(!f.exists()); fs::write(&f, "execute in minecraft:overworld run forceload remove 0 0 255 255").unwrap();
+    up(); let t = Instant::now(); while f.exists() { assert!(t.elapsed().as_secs() < 10); sleep(Duration::from_millis(20)) } off();
+    let _ = fs::remove_dir_all(home("grow"));
+}

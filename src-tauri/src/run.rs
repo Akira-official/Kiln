@@ -438,7 +438,7 @@ impl Engine {
                 let extra = log.len().saturating_sub(LOG_LINES);
                 log.drain(..extra);
                 drop(log);
-                if !ready && *live.phase.lock().unwrap() == Phase::Running { ready = true; crate::doctor::is_up(&me, &id); if let Ok(s) = me.store.get(&id) { me.feed.add(&id, &s.name, "started", ""); me.emit("feed", json!({})) } }
+                if !ready && *live.phase.lock().unwrap() == Phase::Running { ready = true; crate::doctor::is_up(&me, &id); crate::map::woke(&me, &id); if let Ok(s) = me.store.get(&id) { me.feed.add(&id, &s.name, "started", ""); me.emit("feed", json!({})) } }
                 if changed { me.changed(&id) }
             }
             let code = loop {
@@ -492,6 +492,7 @@ impl Engine {
         if self.phase(id) == Phase::Left { let r = leftover::stop(&self.note(id)); self.changed(id); return r }
         let live = self.live(id).ok_or("The server is off.")?;
         if !live.phase.lock().unwrap().is_up() { return Err("The server is off.".into()) }
+        crate::map::let_go(self, id);
         self.send(id, self.store.get(id)?.kind.stop_command())?;
         *live.phase.lock().unwrap() = Phase::Stopping;
         self.changed(id);

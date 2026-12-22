@@ -19,7 +19,12 @@ pub struct Maps {
     spots: Mutex<HashMap<String, (HashMap<String, Spot>, Instant)>>,
     /// When the map last asked a server to save, and whether it has yet to answer.
     saving: Mutex<HashMap<String, (Instant, bool)>>,
+    growing: Mutex<HashMap<String, Grow>>,
 }
+
+/// Land being made around the start. `undo` lets go of the part being worked on.
+#[derive(Default)]
+struct Grow { world: String, done: usize, free: Option<bool>, undo: String }
 
 // ---- which worlds a server has ---------------------------------------------------
 
@@ -69,19 +74,23 @@ pub fn dims(dir: &Path) -> Vec<Dim> {
 pub fn nice(n: &str) -> String { let n = n.rsplit(':').next().unwrap_or(n).replace('_', " "); let mut c = n.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
 fn dim(e: &Engine, id: &str, key: &str) -> Res<Dim> { e.store.get(id)?; dims(&e.store.dir(id)).into_iter().find(|d| d.key == key).ok_or_else(|| "That world is not there any more.".into()) }
 
+/// Where new players appear.
+fn start(w: &Path) -> Option<[i64; 3]> {
+    let raw = unpack(&fs::read(w.join("level.dat")).ok()?, 32 << 20)?;
+    let t = Tag::read(&raw)?;
+    let d = t.get("Data")?;
+    if let Some(s) = d.get("spawn") { let p = s.get("pos")?.ints(); return (p.len() == 3).then(|| [p[0] as i64, p[1] as i64, p[2] as i64]) }
+    Some([d.get("SpawnX")?.int()?, d.get("SpawnY")?.int()?, d.get("SpawnZ")?.int()?])
+}
+
 /// Everything the map needs to start: worlds, their pieces, the spawn and the players.
 pub fn view(e: &Engine, id: &str) -> Res<Value> {
     e.store.get(id)?;
     let dir = e.store.dir(id);
     let w = dir.join(level(&dir));
     let list: Vec<Value> = dims(&dir).iter().map(|d| json!({ "key": d.key, "name": d.name, "roof": d.roof, "dark": d.dark, "regions": regions(&d.region) })).collect();
-    let raw = fs::read(w.join("level.dat")).ok().and_then(|b| unpack(&b, 32 << 20));
-    let spawn = raw.as_deref().and_then(Tag::read).and_then(|t| {
-        let d = t.get("Data")?;
-        if let Some(s) = d.get("spawn") { let p = s.get("pos")?.ints(); return (p.len() == 3).then(|| json!([p[0], p[1], p[2]])) }
-        Some(json!([d.get("SpawnX")?.int()?, d.get("SpawnY")?.int()?, d.get("SpawnZ")?.int()?]))
-    });
-    Ok(json!({ "worlds": list, "spawn": spawn, "players": players(e, id, &dir, &w) }))
+    let spawn = start(&w).map(|p| json!(p));
+    Ok(json!({ "worlds": list, "spawn": spawn, "players": players(e, id, &dir, &w), "growing": e.maps.growing.lock().unwrap().get(id).map(|g| json!({ "world": g.world, "done": g.done, "of": 1024 })) }))
 }
 fn online(e: &Engine, id: &str) -> Vec<Value> { e.store.get(id).ok().and_then(|s| e.view(&s)["players"].as_array().cloned()).unwrap_or_default() }
 fn players(e: &Engine, id: &str, dir: &Path, w: &Path) -> Vec<Value> {
@@ -112,23 +121,110 @@ pub fn ask(e: &Engine, id: &str) -> Res<()> {
     let nobody = online(e, id).is_empty();
     // New land reaches the disk only every few minutes by itself. While somebody watches the map, once a minute is kinder.
     if e.store.get(id)?.kind.can_hold_saves() {
-        let mut all = e.maps.saving.lock().unwrap();
+        let all = e.maps.saving.lock().unwrap();
         let due = all.get(id).is_none_or(|s| !nobody && s.0.elapsed() > Duration::from_secs(60));
-        if due && !e.is_busy(id) { all.insert(id.into(), (Instant::now(), true)); drop(all); e.send(id, "save-all")?; }
+        drop(all);
+        if due { save(e, id)? }
     }
     if nobody { return Ok(()) }
     { let mut s = e.maps.spots.lock().unwrap(); let s = s.entry(id.into()).or_insert_with(|| (HashMap::new(), Instant::now())); s.1 = Instant::now(); }
     e.send(id, "execute as @a run data get entity @s Dimension")?;
     e.send(id, "execute as @a run data get entity @s Pos")
 }
+/// Never while something else has the server busy, such as a backup that needs the files left alone.
+fn save(e: &Engine, id: &str) -> Res<()> {
+    let mut all = e.maps.saving.lock().unwrap();
+    if e.is_busy(id) || all.get(id).is_some_and(|s| s.1 && s.0.elapsed() < Duration::from_secs(60)) { return Ok(()) }
+    all.insert(id.into(), (Instant::now(), true));
+    drop(all);
+    e.send(id, "save-all")
+}
+
+/// Has Minecraft make the 32 by 32 chunks around the start, a quarter at a time, by holding them loaded until they are on the disk.
+pub fn grow(e: &Arc<Engine>, id: &str, world: &str) -> Res<()> {
+    if e.phase(id) != crate::run::Phase::Running { return Err("Start the server first.".into()) }
+    let d = dim(e, id, world)?;
+    if world.starts_with("folder:") || !world.contains(':') || !world.bytes().all(|b| b.is_ascii_alphanumeric() || b":_-./".contains(&b)) { return Err("Minecraft can only do this in its own worlds.".into()) }
+    let dir = e.store.dir(id);
+    let at = if world == "minecraft:overworld" { start(&dir.join(level(&dir))).unwrap_or_default() } else { [0; 3] };
+    if at[0].abs() > 29_000_000 || at[2].abs() > 29_000_000 { return Err("This world starts too close to its edge.".into()) }
+    {
+        let mut g = e.maps.growing.lock().unwrap();
+        if g.contains_key(id) { return Err("It is already making land.".into()) }
+        g.insert(id.into(), Grow { world: world.into(), ..Default::default() });
+    }
+    let end = |x: &str| -> Res<()> { e.maps.growing.lock().unwrap().remove(id); Err(x.into()) };
+    // Places somebody chose to keep loaded must stay so, and letting go of ours could undo them.
+    if e.send(id, &format!("execute in {world} run forceload query")).is_err() { return end("The server did not take the command.") }
+    let from = Instant::now();
+    let free = loop {
+        if let Some(f) = e.maps.growing.lock().unwrap().get(id).and_then(|g| g.free) { break f }
+        if from.elapsed() > Duration::from_secs(12) { return end("The server did not answer. This needs Minecraft 1.13.1 or newer.") }
+        std::thread::sleep(Duration::from_millis(40));
+    };
+    if !free { return end("This world already keeps some places loaded, and Kiln will not touch those. Explore to fill in the map.") }
+    let (e, id, world) = (e.clone(), id.to_string(), world.to_string());
+    std::thread::spawn(move || {
+        quietly();
+        let (cx, cz) = ((at[0] >> 4) as i32, (at[2] >> 4) as i32);
+        let note = e.store.home.join("maps").join(&id).join("letgo.txt");
+        let up = || e.phase(&id) == crate::run::Phase::Running;
+        for (n, (x, z)) in [(cx - 16, cz - 16), (cx, cz - 16), (cx - 16, cz), (cx, cz)].into_iter().enumerate() {
+            let mut left: Vec<(i32, i32)> = (0..256).map(|i| (x + i % 16, z + i / 16)).collect();
+            let look = |left: &mut Vec<(i32, i32)>| {
+                let mut open: HashMap<(i32, i32), Option<Region>> = HashMap::new();
+                left.retain(|(x, z)| open.entry((x >> 5, z >> 5)).or_insert_with(|| Region::open(&d.region, x >> 5, z >> 5)).as_mut().and_then(|r| r.chunk(((z & 31) * 32 + (x & 31)) as usize)).is_none());
+                if let Some(g) = e.maps.growing.lock().unwrap().get_mut(&id) { g.done = n * 256 + 256 - left.len() }
+            };
+            look(&mut left);
+            if left.is_empty() { continue }
+            let area = format!("{} {} {} {}", x * 16, z * 16, x * 16 + 255, z * 16 + 255);
+            let undo = format!("execute in {world} run forceload remove {area}");
+            // Written down first, so that a crash cannot leave the area loaded for good.
+            let _ = fs::create_dir_all(note.parent().unwrap());
+            if fs::write(&note, &undo).is_err() || !up() { break }
+            if let Some(g) = e.maps.growing.lock().unwrap().get_mut(&id) { g.undo = undo.clone() }
+            if e.send(&id, &format!("execute in {world} run forceload add {area}")).is_err() { break }
+            let from = Instant::now();
+            while up() && !left.is_empty() && from.elapsed() < Duration::from_secs(150) {
+                std::thread::sleep(Duration::from_millis(if cfg!(debug_assertions) { 300 } else { 2500 }));
+                let _ = save(&e, &id);
+                look(&mut left);
+            }
+            if !up() { break }
+            if e.send(&id, &undo).is_ok() { let _ = fs::remove_file(&note); }
+            if let Some(g) = e.maps.growing.lock().unwrap().get_mut(&id) { g.undo.clear() }
+        }
+        // Its last answers are still on their way to the console.
+        std::thread::sleep(Duration::from_millis(400));
+        e.maps.growing.lock().unwrap().remove(&id);
+        e.emit("map", json!({ "id": id }));
+    });
+    Ok(())
+}
+/// Before a server stops: areas held for the map must not stay loaded next time.
+pub fn let_go(e: &Engine, id: &str) {
+    let undo = e.maps.growing.lock().unwrap().get(id).map(|g| g.undo.clone()).unwrap_or_default();
+    if !undo.is_empty() && e.send(id, &undo).is_ok() { let _ = fs::remove_file(e.store.home.join("maps").join(id).join("letgo.txt")); }
+}
+/// After a start: finish what a crash cut short.
+pub fn woke(e: &Engine, id: &str) {
+    let f = e.store.home.join("maps").join(id).join("letgo.txt");
+    if let Ok(c) = fs::read_to_string(&f) { if !c.starts_with("execute in ") || !c.contains(" run forceload remove ") || e.send(id, &c).is_ok() { let _ = fs::remove_file(f); } }
+}
+
 /// A backup waits here until a save the map asked for is done, so that it never mistakes that one for its own.
 pub fn settle(e: &Engine, id: &str) {
     let end = Instant::now() + Duration::from_secs(20);
     while Instant::now() < end && e.maps.saving.lock().unwrap().get(id).is_some_and(|s| s.1) && e.phase(id).is_up() { std::thread::sleep(Duration::from_millis(30)) }
     if let Some(s) = e.maps.saving.lock().unwrap().get_mut(id) { s.1 = false }
 }
-/// True for a line that answers `ask`.
+/// True for a line that answers something the map asked.
 pub fn heard(e: &Engine, id: &str, line: &str) -> bool {
+    if line.contains("force load") { if let Some(g) = e.maps.growing.lock().unwrap().get_mut(id) {
+        if g.free.is_none() && line.contains("found in") { g.free = Some(line.contains("No force loaded")) }
+        return true
+    } }
     if let Some(s) = e.maps.saving.lock().unwrap().get_mut(id).filter(|s| s.1) {
         if s.0.elapsed() > Duration::from_secs(60) { s.1 = false }
         else if line.ends_with("Saved the game") { s.1 = false; return true }

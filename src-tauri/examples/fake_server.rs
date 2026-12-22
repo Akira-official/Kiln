@@ -24,6 +24,9 @@ fn main() {
             "stop" => { say("Stopping the server"); return }
             "save-all flush" => say("Saved the game"),
             "save-all" => { say("Saving the game (this may take a moment!)"); std::thread::sleep(std::time::Duration::from_millis(150)); say("Saved the game") }
+            c if c.ends_with("run forceload query") => say(if std::path::Path::new("held.txt").exists() { "A force loaded chunk was found in minecraft:overworld at: [3, 3]" } else { "No force loaded chunks were found in minecraft:overworld" }),
+            c if c.contains("run forceload add ") => { let n: Vec<i32> = c.split(' ').filter_map(|n| n.parse().ok()).collect(); let _ = fs::copy("grown.mca", format!("world/region/r.{}.{}.mca", n[0] >> 9, n[1] >> 9)); println!("{c}"); say("Marked 256 chunks in minecraft:overworld to be force loaded") }
+            c if c.contains("run forceload remove ") => { println!("{c}"); say("Unmarked 256 chunks in minecraft:overworld for force loading") }
             "save-off" => say("Automatic saving is now disabled"),
             "save-on" => say("Automatic saving is now enabled"),
             c if c.starts_with("test ") => say(&c[5..]),

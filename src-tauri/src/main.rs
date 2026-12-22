@@ -132,6 +132,8 @@ fn map_view(e: E, id: String) -> Res<Value> { map::view(&e, &id) }
 #[tauri::command(async)]
 fn map_ask(e: E, id: String) -> Res<()> { map::ask(&e, &id) }
 #[tauri::command(async)]
+fn map_grow(e: E, id: String, world: String) -> Res<()> { map::grow(&e, &id, &world) }
+#[tauri::command(async)]
 fn map_tile(e: E, id: String, world: String, x: i32, z: i32, step: usize) -> Res<tauri::ipc::Response> { map::tile(&e, &id, &world, x, z, step).map(tauri::ipc::Response::new) }
 #[tauri::command(async)]
 fn map_far(e: E, id: String, world: String, x: i32, z: i32) -> Res<tauri::ipc::Response> { map::far(&e, &id, &world, x, z).map(tauri::ipc::Response::new) }
@@ -456,7 +458,7 @@ fn quit(app: &AppHandle) {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
-        .invoke_handler(tauri::generate_handler![map_paint, map_view, map_ask, map_tile, map_far, map_patch, map_spot, map_rest, map_keep, report_make, report_open, about, look, bell, bell_set, bell_test, clip_link, graph, bring_back, order_set, world_import, drop_look, feed, feed_clear, folk, drive, drive_start, drive_poll, drive_leave, drive_choose, drive_space, drive_all, drive_push, drive_stop, drive_drop, drive_restore, drive_revive, doctor_fix, doctor_undo, doctor_dismiss, kinds, servers, versions, pack_search, pack_versions, create, change, reinstall, delete, agree, start, stop, restart, kill, send, log, stats,
+        .invoke_handler(tauri::generate_handler![map_paint, map_view, map_ask, map_grow, map_tile, map_far, map_patch, map_spot, map_rest, map_keep, report_make, report_open, about, look, bell, bell_set, bell_test, clip_link, graph, bring_back, order_set, world_import, drop_look, feed, feed_clear, folk, drive, drive_start, drive_poll, drive_leave, drive_choose, drive_space, drive_all, drive_push, drive_stop, drive_drop, drive_restore, drive_revive, doctor_fix, doctor_undo, doctor_dismiss, kinds, servers, versions, pack_search, pack_versions, create, change, reinstall, delete, agree, start, stop, restart, kill, send, log, stats,
             props, set_props, addon_search, addon_list, addon_files, addon_install, addon_toggle, addon_remove, backups, backup_now, backup_restore, backup_delete,
             files_list, file_read, file_write, file_make, file_rename, file_delete, file_import, file_extract, player_lists, tunnel_set, tunnel_renew, crossplay_set, discord_set, discord_test, update, update_check, update_get, update_choose, update_install, phone, phone_set, phone_renew, people, person_save, person_renew, person_remove, me_set, me_out, google_start, google_poll, pack_need, pack_save, join_look, join_setup, join_open, join_list, join_close,
             pick, cover_pick, cover, set_at_login, open_folder, open_link])

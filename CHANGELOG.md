@@ -3,6 +3,7 @@
 ## 0.5.1
 
 - Fixed the map staying blank for Minecraft 26.4 worlds, which are saved in a new way
+- Fill in around the start: one button has Minecraft make about 500 by 500 blocks of land around the start point, so a new world's map is not empty
 - New land shows up within about a minute while players explore with the map open, and a brand-new world says why it is mostly empty
 - A new server no longer shows land from a deleted one with the same name
 - The 3D map now follows Minecraft's own block recipes, so stairs, fences, doors, rails, crops, chests, beds, signs, banners and heads have their proper shape, picture and direction
