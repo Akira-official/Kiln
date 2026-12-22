@@ -122,3 +122,32 @@ fn bedrock_and_phone_for_real() {
     assert!(wait(40, || !e.phase(id).is_up()));
     e.phone_set(false, "", None, 0).unwrap();
 }
+
+/// Asks the real Modrinth for a missing mod by its id, then takes it back.
+#[test]
+#[ignore]
+fn a_missing_mod_is_found() {
+    use kiln_engine::doctor;
+    let e = Engine::new(std::env::temp_dir().join("kiln-doc"), Box::new(|_, _| {}));
+    let d = e.store.dir("d-1");
+    std::fs::create_dir_all(d.join("mods")).unwrap();
+    std::fs::create_dir_all(d.join("crash-reports")).unwrap();
+    std::fs::write(d.join("kiln.json"), r#"{"id":"d-1","name":"D","kind":"fabric","version":"1.21.1","game":"1.21.1","memoryMb":1024,"port":28700,"java":21}"#).unwrap();
+    let lines = |l: &str| vec![l.to_string()];
+    let see = || e.view(&e.store.get("d-1").unwrap())["doctor"]["report"].clone();
+    for (id, title) in [("cloth-config2", "Install cloth-config2"), ("fabric-api", "Install fabric-api")] {
+        assert!(doctor::look(&e, "d-1", lines(&format!("- Mod 'Big' (big) 1 requires any version of {id}, which is missing!")), 0, false, Some(1)));
+        let r = see();
+        assert!(r["fixes"][0]["label"].as_str().unwrap().starts_with(title), "{r:#}");
+        // No EULA was agreed to, so the start after the fix is refused. The mod is in place by then.
+        let end = doctor::apply(&e, "d-1", r["time"].as_u64().unwrap(), 0);
+        assert!(end.as_ref().is_err_and(|x| x.contains("EULA")), "{end:?}");
+        let have: Vec<_> = std::fs::read_dir(d.join("mods")).unwrap().flatten().map(|f| f.file_name()).collect();
+        println!("{id}: {have:?}");
+        assert!(have.iter().any(|f| f.to_string_lossy().ends_with(".jar")));
+        doctor::undo(&e, "d-1").unwrap();
+        assert!(!std::fs::read_dir(d.join("mods")).unwrap().flatten().any(|f| f.file_name().to_string_lossy().ends_with(".jar")), "undone");
+    }
+    assert!(doctor::look(&e, "d-1", lines("- Mod 'Big' (big) 1 requires any version of no-such-mod-zzqx, which is missing!"), 0, false, Some(1)));
+    println!("{:?}", doctor::apply(&e, "d-1", see()["time"].as_u64().unwrap(), 0));
+}

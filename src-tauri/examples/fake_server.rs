@@ -6,6 +6,11 @@ fn main() {
     let props = fs::read_to_string("server.properties").unwrap_or_default();
     let port = props.lines().find_map(|l| l.strip_prefix("server-port=")).and_then(|p| p.parse().ok()).unwrap_or(25565u16);
     if props.contains("motd=crash") { eprintln!("boom"); std::process::exit(1) }
+    // First line: a file that has to be there. The rest: what a broken server says before it gives up.
+    if let Ok(t) = fs::read_to_string("break.txt") {
+        let (file, words) = t.split_once('\n').unwrap();
+        if std::path::Path::new(file).exists() { println!("{words}"); std::process::exit(0) }
+    }
     say("Starting minecraft server version 26.4.1");
     let _l = TcpListener::bind(("0.0.0.0", port)).unwrap();
     fs::create_dir_all("world/region").unwrap();

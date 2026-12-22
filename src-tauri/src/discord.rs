@@ -97,7 +97,7 @@ pub fn news(s: &Server, seen: &mut Seen, view: &Value) -> Vec<(String, u32)> {
         match phase.as_str() {
             "running" if d.status => out.push(("**Online.** Come and play.".into(), 0x4fb477)),
             "stopped" if d.status && !seen.phase.is_empty() => out.push(("**Offline.** The server was stopped.".into(), 0x7d8087)),
-            "crashed" if d.crashes => out.push((format!("**Crashed.**{}", if s.start.after_crash { " Kiln is starting it again." } else { "" }), 0xe5534b)),
+            "crashed" if d.crashes => out.push((format!("**Crashed.**{}{}", view["doctor"]["report"]["title"].as_str().map(|t| format!(" {}.", plain(t))).unwrap_or_default(), if s.start.after_crash { " Kiln is starting it again." } else { "" }), 0xe5534b)),
             _ => {}
         }
     }

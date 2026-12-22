@@ -167,6 +167,7 @@ impl Engine {
         v["tunnel"] = json!({ "on": s.tunnel.on, "hostname": s.tunnel.hostname, "bridgePort": s.tunnel.bridge_port, "hasToken": !s.tunnel.cloudflare_token.is_empty() });
         let d = &s.discord;
         v["discord"] = json!({ "hasUrl": !d.webhook.is_empty(), "joins": d.joins, "status": d.status, "crashes": d.crashes, "link": d.link, "error": discord::error(&s.id) });
+        v["doctor"] = crate::doctor::view(self, &s.id);
         if let Some(t) = self.tunnels.lock().unwrap().get(&s.id) { v["tunnel"]["live"] = t.view() }
         v
     }
@@ -335,6 +336,7 @@ impl Engine {
         self.must_be_stopped(id)?;
         trash::delete(self.store.dir(id)).say("Could not move the server to the Recycle Bin")?;
         self.live.lock().unwrap().remove(id);
+        crate::doctor::forget(self, id);
         Ok(())
     }
 
@@ -395,6 +397,7 @@ impl Engine {
         let (me, id, kind) = (self.clone(), id.to_string(), s.kind);
         thread::spawn(move || {
             // Group lines that arrive together: a busy console costs one update, not hundreds.
+            let mut ready = false;
             while let Ok(first) = rx.recv() {
                 let mut lines = vec![first];
                 thread::sleep(Duration::from_millis(40));
@@ -408,6 +411,7 @@ impl Engine {
                 let extra = log.len().saturating_sub(LOG_LINES);
                 log.drain(..extra);
                 drop(log);
+                if !ready && *live.phase.lock().unwrap() == Phase::Running { ready = true; crate::doctor::is_up(&me, &id) }
                 if changed { me.changed(&id) }
             }
             let code = loop {
@@ -421,15 +425,22 @@ impl Engine {
             *live.stdin.lock().unwrap() = None;
             let _ = std::fs::remove_file(me.note(&id));
             live.players.lock().unwrap().clear();
-            let calm = code == Some(0) || live.asked_to_stop.load(SeqCst);
+            let asked = live.asked_to_stop.load(SeqCst);
+            let mut calm = code == Some(0) || asked;
             me.tunnel_close(&id);
+            if !asked && (!calm || !ready) {
+                let log = live.log.lock().unwrap().iter().cloned().collect();
+                // A crash nobody has seen before must not take Kiln's own bookkeeping down with it.
+                let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::doctor::look(&me, &id, log, live.since, ready, code))).unwrap_or(false);
+                calm &= !found;
+            } else if ready { crate::doctor::went_well(&me, &id) }
             *live.phase.lock().unwrap() = if calm { Phase::Stopped } else { Phase::Crashed };
             me.changed(&id);
             let Ok(s) = me.store.get(&id) else { return };
             // These kinds cannot hold their world still while running, so copy it now.
             if calm && !s.kind.can_hold_saves() && s.kind.egg().family != Family::Proxy && s.backup_hours > 0 && !me.closing.load(SeqCst)
                 && now().saturating_sub(backup::newest(&me.store.backups(&id))) >= s.backup_hours as u64 * 3600 { tasks::automatic(&me, &s) }
-            if !calm { me.after_crash(&s) }
+            if !calm { me.after_crash(&s, ready) }
         });
         Ok(())
     }
@@ -467,8 +478,10 @@ impl Engine {
         self.start(id)
     }
 
-    fn after_crash(self: &Arc<Self>, s: &Server) {
-        if !s.start.after_crash || self.closing.load(SeqCst) { return self.emit("notice", json!({ "text": format!("{} stopped unexpectedly. Its console shows why.", s.name) })) }
+    fn after_crash(self: &Arc<Self>, s: &Server, ready: bool) {
+        let why = crate::doctor::sure_why(self, &s.id);
+        // Starting again cannot help when it is clear why it never got going.
+        if !s.start.after_crash || self.closing.load(SeqCst) || (!ready && why.is_some()) { return self.emit("notice", json!({ "text": match why { Some(w) => format!("{}: {w}.", s.name), None => format!("{} stopped unexpectedly.", s.name) } })) }
         let mut all = self.crashes.lock().unwrap();
         let c = all.entry(s.id.clone()).or_default();
         c.retain(|t| now().saturating_sub(*t) < 900);

@@ -5,6 +5,7 @@ pub mod backup;
 pub mod catalog;
 pub mod crossplay;
 pub mod discord;
+pub mod doctor;
 pub mod files;
 pub mod install;
 pub mod launch;

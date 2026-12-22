@@ -1,5 +1,12 @@
 # Changes
 
+## 0.3.0
+
+- Crash doctor: says why a server crashed in plain words and offers a fix with one click
+- Every fix can be undone, and the world is backed up before a mod is turned off
+- Servers that give up while starting are now noticed, even when they claim all is well
+- The cause of a crash also shows on your phone and in Discord
+
 ## 0.2.0
 
 The first public version.

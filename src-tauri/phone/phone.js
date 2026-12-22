@@ -33,7 +33,7 @@ function show(id, keep) {
   const send = (b, c, said) => act(b, "send/" + id, c, said);
   const chips = [["Make it day", "time set day"], ["Stop the rain", "weather clear"], ["Save now", "save-all"], ["Who is on", "list"]];
   $("#main").replaceChildren(h("button", { className: "back", onclick: () => history.back() }, "‹ Servers"), h("div", { className: "hero " + cls(s), id: "hero" }, h("img", { src: art(s), alt: "" }), h("div", {}, h("h1", { className: "cut" }, s.name), h("span", { id: "state" }))),
-    h("div", { className: "row", id: "power" }), h("div", { className: "facts", id: "facts" }), h("section", { id: "link" }), h("h2", {}, "Console"), log,
+    h("div", { className: "row", id: "power" }), h("div", { className: "facts", id: "facts" }), h("p", { className: "why", id: "why" }), h("section", { id: "link" }), h("h2", {}, "Console"), log,
     s.java ? h("div", { className: "chips", id: "chips" }, chips.map(([t, c]) => h("button", { onclick: (e) => send(e.currentTarget, c) }, t))) : "",
     h("form", { onsubmit: (e) => { e.preventDefault(); const c = input.value.trim(); if (!c) return; input.value = ""; lines(["> " + c]); send(e.currentTarget.lastChild, c); } }, input, h("button", { className: "hot" }, "Send")), h("section", { id: "who" }));
   scrollTo(0, 0); fresh(s); tick();
@@ -41,7 +41,7 @@ function show(id, keep) {
 let shown = "";
 function fresh(s) {
   $("#facts").replaceChildren(...[["Players", s.phase === "running" ? `${s.players.length} / ${s.maxPlayers}` : "–"], ["Memory", gb(s.memory)], ["Processor", s.cpu == null ? "–" : s.cpu + "%"]].map(([t, v]) => h("div", {}, h("small", {}, t), h("b", {}, v))));
-  const now = JSON.stringify([s.id, s.phase, s.players, s.link, s.agreed]);
+  const now = JSON.stringify([s.id, s.phase, s.players, s.link, s.agreed, s.why]);
   if (now === shown && $("#power").firstChild) return;
   shown = now;
   $("#hero").className = "hero " + cls(s); $("#state").className = s.phase; $("#state").replaceChildren(state(s));
@@ -49,6 +49,7 @@ function fresh(s) {
   const force = h("button", { className: "bad", onclick: (e) => { const el = e.currentTarget; ask("Force it to stop?", "Only if it has frozen. Anything since the last save is lost.", "Force stop", () => act(el, `do/${s.id}/kill`)); } }, "Force stop");
   $("#power").replaceChildren(...(on ? [b("Restart", "", "restart", "Saving, then starting again."), b("Stop", "", "stop")] : s.phase === "left" ? [b("Stop", "", "stop"), force] : ["starting", "stopping"].includes(s.phase) ? [h("button", { disabled: true }, WORDS[s.phase] + "…"), force] : s.agreed ? [b("Start", "hot", "start")] : [h("p", { className: "soft" }, "Start it once in Kiln on your PC first, to agree to the Minecraft EULA.")]));
   $("#cmd").disabled = !on && s.phase !== "starting"; for (const c of document.querySelectorAll("#chips button")) c.disabled = !on;
+  $("#why").hidden = !s.why; $("#why").textContent = s.why ? (on ? "Last crash: " : "") + s.why + (on ? "" : ". Open Kiln on your PC to fix it.") : "";
   $("#link").replaceChildren(...(s.link ? [h("h2", {}, "Join link"), h("button", { onclick: async () => { try { if (navigator.share) await navigator.share({ text: s.link }); else { await navigator.clipboard.writeText(s.link); toast("Link copied."); } } catch {} } }, "Share the join link")] : []));
   $("#who").replaceChildren(...(s.players.length ? [h("h2", {}, "Playing now"), ...s.players.map((p) => h("div", { className: "who" }, h("b", { className: "cut" }, p), h("button", { onclick: (e) => { const el = e.currentTarget; ask(`Kick ${p}?`, "They are sent out but can come back.", "Kick", () => act(el, "send/" + s.id, `kick ${p.includes(" ") ? `"${p}"` : p}`, `${p} was sent out.`)); } }, "Kick")))] : []));
 }

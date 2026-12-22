@@ -1,5 +1,6 @@
 import { $, ask, busy, call, copy, fill, flip, frame, gb, h, icon, listen, oops, plural, sheet, size, toast } from "./kit.js";
 import { drawMake, onProgress } from "./make.js";
+import { drawDoctor } from "./doctor.js";
 import { drawPhone, loadUpdate, showUpdate, updateCard, updateWaiting } from "./extras.js";
 import { TABS, addLines, drawTab, onServer } from "./tabs.js";
 
@@ -101,7 +102,7 @@ function drawServer() {
   ui.pict = cover(s, false, { className: isUp(s) ? "" : "off" });
   ui.sign = h("div", { className: "row", style: { flex: 1, "justify-content": "space-between", "align-items": "end" } });
   ui.hero = h("section", { className: "hero" }, ui.pict, ui.sign);
-  ui.body = h("div", { role: "tabpanel", style: { "min-height": 0 } });
+  ui.body = h("div", { role: "tabpanel", style: { "min-height": 0 } }); ui.doc = h("div", { role: "status", hidden: true });
   const pick = async (b, k) => {
     if (guard.check && !(await guard.check())) return;
     guard.check = null; S.tab = k;
@@ -115,7 +116,7 @@ function drawServer() {
     const all = [...bar.children], next = all[(all.indexOf(document.activeElement) + step + all.length) % all.length];
     next.focus(); next.click();
   } }, tabs.map(([k, t]) => h("button", { role: "tab", "aria-selected": String(k === S.tab), tabIndex: k === S.tab ? 0 : -1, onclick: (e) => pick(e.currentTarget, k) }, t)));
-  const box = h("div", { className: "server" }, ui.hero, bar, ui.body);
+  const box = h("div", { className: "server" }, ui.hero, bar, ui.doc, ui.body);
   const show = () => { box.classList.toggle("fit", S.tab === "console" || S.tab === "files"); $("#main").scrollTop = 0; drawTab(); };
   fill($("#main"), box);
   drawHero(); show(); measure();
@@ -124,6 +125,7 @@ function drawServer() {
 
 export function drawHero() {
   const s = now(), k = kindOf(s);
+  drawDoctor(ui.doc);
   ui.pict.classList.toggle("off", !isUp(s));
   const old = $("h1", ui.sign);
   fill(ui.sign,

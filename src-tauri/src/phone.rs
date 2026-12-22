@@ -108,7 +108,7 @@ fn state(e: &Engine) -> Value {
         let v = e.view(s);
         let st = e.stats(&s.id);
         json!({ "id": s.id, "name": s.name, "kind": s.kind.egg().name, "version": s.version, "java": s.kind.can_hold_saves(), "cover": s.cover, "memoryMax": s.memory_mb, "memory": st["memoryMb"], "cpu": st["cpu"],
-            "phase": v["phase"], "players": v["players"], "maxPlayers": v["maxPlayers"], "since": v["since"], "agreed": v["agreed"], "link": v["tunnel"]["live"]["link"] })
+            "phase": v["phase"], "players": v["players"], "maxPlayers": v["maxPlayers"], "since": v["since"], "agreed": v["agreed"], "why": v["doctor"]["report"]["title"], "link": v["tunnel"]["live"]["link"] })
     }).collect();
     json!({ "servers": all })
 }

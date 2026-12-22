@@ -62,6 +62,12 @@ fn set_props(e: E, id: String, to: Vec<(String, String)>) -> Res<()> {
     Ok(())
 }
 #[tauri::command(async)]
+fn doctor_fix(e: E, id: String, time: u64, n: usize) -> Res<()> { kiln_engine::doctor::apply(&e, &id, time, n) }
+#[tauri::command(async)]
+fn doctor_undo(e: E, id: String) -> Res<()> { kiln_engine::doctor::undo(&e, &id) }
+#[tauri::command]
+fn doctor_dismiss(e: E, id: String) -> Res<()> { kiln_engine::doctor::dismiss(&e, &id) }
+#[tauri::command(async)]
 fn addon_search(e: E, id: String, what: String, query: String) -> Res<Value> { addons::search(&e, &id, &what, &query) }
 #[tauri::command(async)]
 fn addon_list(e: E, id: String, what: String) -> Res<Vec<Value>> { addons::list(&e, &id, &what) }
@@ -262,7 +268,7 @@ fn quit(app: &AppHandle) {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
-        .invoke_handler(tauri::generate_handler![about, kinds, servers, versions, pack_search, pack_versions, create, change, reinstall, delete, agree, start, stop, restart, kill, send, log, stats,
+        .invoke_handler(tauri::generate_handler![about, doctor_fix, doctor_undo, doctor_dismiss, kinds, servers, versions, pack_search, pack_versions, create, change, reinstall, delete, agree, start, stop, restart, kill, send, log, stats,
             props, set_props, addon_search, addon_list, addon_files, addon_install, addon_toggle, addon_remove, backups, backup_now, backup_restore, backup_delete,
             files_list, file_read, file_write, file_make, file_rename, file_delete, file_import, file_extract, player_lists, tunnel_set, tunnel_renew, crossplay_set, discord_set, discord_test, update, update_check, update_get, update_choose, update_install, phone, phone_set, phone_renew, join_open, join_list, join_close,
             pick, cover_pick, cover, set_at_login, open_folder, open_link])

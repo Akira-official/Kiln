@@ -209,3 +209,50 @@ fn a_phone_needs_the_secret_and_can_only_do_so_much() {
     until("stopped", || e.phase("ph-1") == Phase::Stopped);
     e.phone_set(false, "", Some(String::new()), 0).unwrap();
 }
+
+#[test]
+fn a_broken_mod_is_named_turned_off_and_brought_back() {
+    let (e, _) = engine("doctor");
+    add(&e, "doc-1", "Doc", 28605);
+    let d = e.store.dir("doc-1");
+    let kiln = fs::read_to_string(d.join("kiln.json")).unwrap().replace("\"vanilla\"", "\"fabric\"").replace("\"seed\"", "\"game\":\"26.4.1\",\"seed\"");
+    fs::write(d.join("kiln.json"), kiln).unwrap();
+    fs::create_dir_all(d.join("mods")).unwrap();
+    let mut z = zip::ZipWriter::new(fs::File::create(d.join("mods/shiny.jar")).unwrap());
+    z.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+    z.write_all(br#"{"schemaVersion":1,"id":"shiny","version":"1","name":"Shiny Screens"}"#).unwrap();
+    z.finish().unwrap();
+    let see = || e.view(&e.store.get("doc-1").unwrap())["doctor"].clone();
+
+    // It gives up while starting, and even claims all is well (exit code 0).
+    fs::write(d.join("break.txt"), "mods/shiny.jar\njava.lang.RuntimeException: Could not execute entrypoint stage 'main' due to errors, provided by 'shiny'!\nCaused by: java.lang.RuntimeException: Cannot load class net.minecraft.client.X in environment type SERVER").unwrap();
+    e.start("doc-1").unwrap();
+    until("crash is noticed", || e.phase("doc-1") == Phase::Crashed);
+    let r = see()["report"].clone();
+    assert_eq!(r["title"], "Shiny Screens is only for players", "{r:#}");
+    let time = r["time"].as_u64().unwrap();
+    assert!(kiln_engine::doctor::apply(&e, "doc-1", time + 1, 0).is_err(), "a fix for another crash");
+    assert!(kiln_engine::doctor::apply(&e, "doc-1", time, 9).is_err());
+    kiln_engine::doctor::apply(&e, "doc-1", time, 0).unwrap();
+    until("runs after the fix", || e.phase("doc-1") == Phase::Running);
+    until("report is gone", || see()["report"].is_null());
+    assert!(d.join("mods/shiny.jar.disabled").exists());
+    // Taking it back restarts the server with the mod, which breaks again.
+    kiln_engine::doctor::undo(&e, "doc-1").unwrap();
+    assert!(d.join("mods/shiny.jar").exists());
+    until("breaks again", || e.phase("doc-1") == Phase::Crashed);
+    assert_eq!(see()["report"]["times"], 2);
+
+    // A crash while running, with nothing to go on, is admitted.
+    fs::remove_file(d.join("break.txt")).unwrap();
+    e.start("doc-1").unwrap();
+    until("running", || e.phase("doc-1") == Phase::Running);
+    e.send("doc-1", "crash").unwrap();
+    until("crashed", || e.phase("doc-1") == Phase::Crashed);
+    assert!(see()["report"]["sure"] == false);
+    // A normal stop is not a crash.
+    e.start("doc-1").unwrap();
+    until("running", || e.phase("doc-1") == Phase::Running);
+    e.stop("doc-1").unwrap();
+    until("stopped", || e.phase("doc-1") == Phase::Stopped);
+}

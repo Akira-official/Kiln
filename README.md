@@ -31,6 +31,7 @@ Free, open source, no ads, no tracking and no account.
 | **Bedrock and Java together** | One switch sets up Geyser and Floodgate, so phones and consoles can join a Java server. |
 | **Phone control** | Scan a code to start, stop and use the console from anywhere. There is no app to install. |
 | **Discord posts** | Joins, crashes, online and offline, and the join link, in a channel you choose. |
+| **Crash doctor** | Says why a server crashed in plain words, and fixes common causes with one click. Every fix can be undone, and logs stay on your PC. |
 | **Plugins and mods** | Search Modrinth and install what fits your version. |
 | **Backups and schedules** | Back up, restart or run commands on a timer. Restoring saves the current world first. |
 | **Files and settings** | Edit files in the app, change game rules with plain switches, set memory, Java and start options. |

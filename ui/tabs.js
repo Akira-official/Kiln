@@ -102,7 +102,7 @@ function linkLine(s) {
   if (l.state === "online") return h("div", { className: "addr" }, h("span", { className: "cut copyable" }, l.link), copyBtn(l.link, SAID));
   return h("span", { className: "small", style: { color: "var(--warn)" } }, linkState(l));
 }
-const pickTab = (k) => { const i = TABS(now()).findIndex((t) => t[0] === k); $(".tabs").children[i]?.click(); };
+export const pickTab = (k) => { const i = TABS(now()).findIndex((t) => t[0] === k); $(".tabs").children[i]?.click(); };
 
 // ---- players ------------------------------------------------------------------
 
