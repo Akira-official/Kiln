@@ -89,7 +89,7 @@ export const prompt = (title, label, value, yes) => sheet(title, (end) => {
   return h("form", { className: "stack", onsubmit: (e) => { e.preventDefault(); if (i.value.trim()) end(i.value.trim()); } }, h("label", { className: "field" }, label, i), h("div", { className: "ends" }, h("button", { type: "button", className: "btn", onclick: () => end() }, "Cancel"), h("button", { className: "btn hot" }, yes)));
 });
 
-export const choose = (options, value, onpick, props) => h("select", { ...props, onchange: (e) => onpick?.(e.target.value) }, options.map(([v, t]) => h("option", { value: v, selected: String(v) === String(value) }, t)));
+export const choose = (options, value, onpick, props) => h("select", { ...props, onchange: (e) => onpick?.(e.target.value, e.target) }, options.map(([v, t]) => h("option", { value: v, selected: String(v) === String(value) }, t)));
 export const segment = (options, value, onpick, label) => {
   const box = h("div", { className: "seg", role: "group", "aria-label": label }, options.map(([v, t]) => h("button", { type: "button", "aria-pressed": String(v === value), onclick: (e) => { for (const b of box.children) b.setAttribute("aria-pressed", String(b === e.currentTarget)); glide(e.currentTarget, box); onpick(v); } }, t)));
   const now = [...box.children].find((b) => b.getAttribute("aria-pressed") === "true");

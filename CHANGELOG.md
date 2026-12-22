@@ -2,6 +2,13 @@
 
 ## 0.6.0
 
+- Player profiles: click a player to see their skin, health, everything they carry and wear, their ender chest, what they have mined, made and killed, and their latest advancements. Works while they are away too
+- Quick actions: give any item from a searchable list with pictures, hand out a kit, heal, feed, move, message or change the game mode of a player, without typing a command
+- Set the time and weather, and switch rules such as keeping items on death, from the Players tab
+- Move a player to the start of the world, to another player, to where they last died, or to any place
+- Make a copy of a server to try things on. It gets its own port, its links and posts start switched off, and the real server is only read. Take the world along or start with a fresh one
+- Players' real faces in lists and on the map. You can turn skins off in Kiln settings
+- Fixed: on Minecraft 26.4 without Paper, Kiln missed players joining and leaving, and did not notice when the world had been saved, because the game words those lines in a new way. Problem reports now hide chat written that way too
 - Update plugins and mods: Kiln finds newer versions, also for files you added yourself, and updates one or all of them. If anything goes wrong nothing is changed, and Undo brings the old versions back, even after a restart
 - If the server is on, Kiln offers to stop it, update, and start it again
 - Read about a plugin or mod before adding it: pictures, description, links, and every version that fits, so you can pick an older one

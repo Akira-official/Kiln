@@ -29,6 +29,11 @@ fn main() {
             c if c.contains("run forceload remove ") => { println!("{c}"); say("Unmarked 256 chunks in minecraft:overworld for force loading") }
             "save-off" => say("Automatic saving is now disabled"),
             "save-on" => say("Automatic saving is now enabled"),
+            c if c.starts_with("give Steve ") && c.contains("nope") => { say("System chat: Unknown item 'minecraft:nope'"); say("System chat: ...ive Steve minecraft:nope 1<--[HERE]") }
+            c if c.starts_with("give Steve ") => { println!("{c}"); say("System chat: Gave 1 [Thing] to Steve") }
+            c if c.starts_with("effect give Steve ") => { println!("{c}"); say("System chat: Applied 1 effect(s) to Steve") }
+            "gamerule keep_inventory" => say("System chat: Game rule keep_inventory is currently set to: true"),
+            "gamerule mob_griefing" => say("Gamerule mob_griefing is currently set to: false"),
             c if c.starts_with("test ") => say(&c[5..]),
             "execute as @a run data get entity @s Dimension" => say("Steve has the following entity data: \"minecraft:overworld\""),
             "execute as @a run data get entity @s Pos" => say("Steve has the following entity data: [12.5d, 64.0d, -7.25d]"),

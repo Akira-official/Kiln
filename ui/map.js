@@ -1,6 +1,7 @@
 // A server's world: a map from above that becomes a 3D view when you come close.
 import { S, isUp, now, ui } from "./app.js";
-import { ago, busy, call, choose, copy, face, fill, h, icon, menu, oops, prompt, segment, toast, undone } from "./kit.js";
+import { ago, busy, call, choose, copy, fill, h, icon, menu, oops, prompt, segment, toast, undone } from "./kit.js";
+import { avatar } from "./player.js";
 import { distanceFor, make3d } from "./map3d.js";
 
 const CLOSE = 6, AWAY = 420, still = () => window.look.still(), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -90,7 +91,7 @@ export function tabMap() {
     const add = (m, pic, sub) => { const o = was.get(m.id); if (o) { was.delete(m.id); Object.assign(o, { tx: m.x, ty: m.y, tz: m.z, on: m.on, name: m.name }); if (Math.hypot(o.x - m.x, o.z - m.z) > 60) Object.assign(o, m); o.el.className = "mark " + m.kind + (m.on === false ? " off" : ""); out.push(o); return; }
       out.push({ ...m, tx: m.x, ty: m.y, tz: m.z, el: h("button", { className: "mark " + m.kind + (m.on === false ? " off" : ""), title: sub || m.name, onclick: () => fly(m.id), oncontextmenu: (e) => m.kind === "pin" ? pinMenu(e, m) : spotMenu(e, { x: Math.floor(m.x), y: Math.floor(m.y), z: Math.floor(m.z) }, m) }, pic, h("span", {}, m.name)) }); labels.append(out.at(-1).el); };
     if (data.spawn && world.key === data.worlds[0]?.key) add({ id: "spawn", kind: "spawn", name: "Spawn", x: data.spawn[0] + .5, y: data.spawn[1], z: data.spawn[2] + .5 }, icon("flag"), "Where new players start");
-    for (const p of data.players) if (p.world === world.key) add({ id: "p:" + p.name, kind: "who", name: p.name, on: p.on, x: p.at[0], y: p.at[1], z: p.at[2] }, face(p.name), p.on ? `${p.name} is here now` : `${p.name} left from here ${ago(p.seen)}`);
+    for (const p of data.players) if (p.world === world.key) add({ id: "p:" + p.name, kind: "who", name: p.name, on: p.on, x: p.at[0], y: p.at[1], z: p.at[2] }, avatar(id, p.name, 26), p.on ? `${p.name} is here now` : `${p.name} left from here ${ago(p.seen)}`);
     pinsOf(id).forEach((p) => p.world === world.key && add({ id: "n:" + p.key, kind: "pin", name: p.name, x: p.x + .5, y: p.y, z: p.z + .5, key: p.key }, icon("pin")));
     for (const o of was.values()) o.el.remove();
     marks = out; folk(); drawList(); place();
@@ -106,10 +107,10 @@ export function tabMap() {
     }
   }
   function drawList() {
-    const row = (m, sub) => h("button", { className: "mrow" + (m.on === false ? " off" : ""), "aria-current": String(after === m.id), title: m.kind === "who" && m.on !== false ? "Click to follow" : "Go there", onclick: () => (m.kind === "who" && m.on !== false ? follow(m.id) : fly(m.id)) }, m.kind === "who" ? face(m.name) : icon(m.kind === "pin" ? "pin" : "flag"), h("span", { className: "grow cut" }, m.name), h("small", {}, sub));
+    const row = (m, sub) => h("button", { className: "mrow" + (m.on === false ? " off" : ""), "aria-current": String(after === m.id), title: m.kind === "who" && m.on !== false ? "Click to follow" : "Go there", onclick: () => (m.kind === "who" && m.on !== false ? follow(m.id) : fly(m.id)) }, m.kind === "who" ? avatar(id, m.name, 22) : icon(m.kind === "pin" ? "pin" : "flag"), h("span", { className: "grow cut" }, m.name), h("small", {}, sub));
     const at = (m) => `${Math.floor(m.tx)}, ${Math.floor(m.tz)}`, who = marks.filter((m) => m.kind === "who"), here = who.filter((m) => m.on !== false), gone = who.filter((m) => m.on === false), pins = marks.filter((m) => m.kind !== "who");
     const other = data.players.filter((p) => p.on && p.world !== world.key), k = JSON.stringify([marks.map((m) => [m.id, m.on, at(m)]), other, after]); if (list.dataset.k === k) return; list.dataset.k = k;
-    fill(list, here.length > 0 && h("h3", {}, "Playing now"), here.map((m) => row(m, at(m))), other.map((p) => h("button", { className: "mrow", onclick: () => { pick(p.world, p.at); } }, face(p.name), h("span", { className: "grow cut" }, p.name), h("small", {}, data.worlds.find((w) => w.key === p.world)?.name || ""))),
+    fill(list, here.length > 0 && h("h3", {}, "Playing now"), here.map((m) => row(m, at(m))), other.map((p) => h("button", { className: "mrow", onclick: () => { pick(p.world, p.at); } }, avatar(id, p.name, 22), h("span", { className: "grow cut" }, p.name), h("small", {}, data.worlds.find((w) => w.key === p.world)?.name || ""))),
       pins.length > 0 && h("h3", {}, "Places"), pins.map((m) => row(m, at(m))), gone.length > 0 && h("h3", {}, "Last seen"), gone.slice(0, 12).map((m) => row(m, at(m)))); list.hidden = !list.children.length;
   }
   function fly(k) { const m = marks.find((m) => m.id === k); if (!m) return; fling = hold = null; if (mode === "3d") three.jump(m.tx, m.tz, { dist: Math.min(three.goal.dist, 90) }); else { want = { x: m.tx, z: m.tz, s: Math.max(want.s, 1.5) }; wake(); } }
@@ -241,7 +242,8 @@ export function tabMap() {
     const empty = !data.worlds.some((w) => w.regions.length); note.hidden = !empty; root.classList.toggle("none", empty);
     if (empty) { world = null; return fill(note, icon("map"), h("h2", {}, "No world here yet"), h("p", { className: "soft" }, isUp(now()) ? "The map fills in as the server saves the places people visit. That can take a few minutes." : "Start the server once. Its world appears here after the first save.")); }
     const names = data.worlds.map((w) => w.key).join(); setWorld(world?.key || opt["w" + id]);
-    if (first) { view = seats.get(id + world.key) || centre(); want = { ...view }; tool(); wake(); } else if (names !== root.dataset.names) tool(); root.dataset.names = names; build(); wake();
+    const to = S.spot?.id === id && S.spot; if (to) S.spot = null; if (first && to && data.worlds.some((w) => w.key === to.world)) setWorld(to.world);
+    if (first) { view = seats.get(id + world.key) || centre(); if (to && world.key === to.world) view = { x: to.at[0], z: to.at[2], s: 3 }; want = { ...view }; tool(); wake(); } else if (names !== root.dataset.names) tool(); root.dataset.names = names; build(); wake();
   }
   function measure() { const r = root.getBoundingClientRect(); if (!r.width) return; W = r.width; H = r.height; D = Math.min(devicePixelRatio || 1, 2); flat.width = Math.round(W * D); flat.height = Math.round(H * D); if (mode === "2d") paint(performance.now()), place(); else three?.size(); three?.running && three.size(); }
   const eyes = new ResizeObserver(measure); eyes.observe(root); colours(); measure();

@@ -411,3 +411,66 @@ fn mods_swap_and_come_back() {
     assert!(names().iter().all(|n| n.ends_with(".disabled")));
     let _ = fs::remove_dir_all(&e.store.home);
 }
+
+#[test]
+fn a_player_is_looked_after() {
+    use kiln_engine::players;
+    use serde_json::json;
+    let (e, _) = engine("care");
+    add(&e, "care-1", "Care", 28591);
+    assert!(players::act(&e, "care-1", "Steve", "heal", &json!({})).is_err(), "the server is off");
+    e.start("care-1").unwrap();
+    until("running", || e.phase("care-1") == Phase::Running);
+    assert!(players::act(&e, "care-1", "Steve", "heal", &json!({})).unwrap_err().contains("not on"));
+    e.send("care-1", "/test System chat: Steve joined the game").unwrap();
+    let on = || e.view(&e.store.get("care-1").unwrap())["players"] == json!(["Steve"]);
+    until("joined, in the newest wording", on);
+    players::act(&e, "care-1", "Steve", "heal", &json!({})).unwrap();
+    players::act(&e, "care-1", "Steve", "give", &json!({ "item": "minecraft:bread", "count": 3 })).unwrap();
+    let log = e.log("care-1").join("\n");
+    assert!(log.contains("effect give Steve minecraft:instant_health 1 10") && log.contains("give Steve minecraft:bread 3"), "{log}");
+    assert!(players::act(&e, "care-1", "Steve", "give", &json!({ "item": "minecraft:nope", "count": 1 })).unwrap_err().contains("Unknown item"));
+    for (who, what, x) in [("Steve\nop Bad", "heal", json!({})), ("@a", "heal", json!({})), ("Steve", "give", json!({ "item": "minecraft:bread 1\nop Bad", "count": 1 })), ("Steve", "give", json!({ "item": "minecraft:bread", "count": 99999 })), ("Steve", "place", json!({ "world": "a b", "at": [0, 0, 0] })), ("Steve", "place", json!({ "world": "minecraft:overworld", "at": [0, null, 0] })), ("Steve", "op", json!({}))] {
+        assert!(players::act(&e, "care-1", who, what, &x).is_err(), "{who:?} {what} {x}");
+    }
+    assert_eq!(players::rules(&e, "care-1").unwrap(), json!({ "keep_inventory": true, "mob_griefing": false }));
+    assert!(!e.log("care-1").iter().any(|l| l.contains("currently set to")), "answers to Kiln's own questions stay out of the console");
+    let p = players::profile(&e, "care-1", "Steve").unwrap();
+    assert!(p["on"] == true && p["visits"] == 1 && p["now"].is_null(), "{p}");
+    assert!(players::profile(&e, "care-1", "../x").is_err());
+    e.stop("care-1").unwrap();
+    until("stopped", || !e.phase("care-1").is_up());
+}
+
+#[test]
+fn a_copy_leaves_the_real_server_alone() {
+    use kiln_engine::copies;
+    let (e, _) = engine("twin");
+    add(&e, "real-1", "Real", 28593);
+    let d = e.store.dir("real-1");
+    for (f, t) in [("world/level.dat", "land"), ("world/region/r.0.0.mca", "chunks"), ("world/session.lock", "x"), ("plugins/Shop/config.yml", "a: 1"), ("logs/latest.log", "old"), ("ops.json", "[]")] { fs::create_dir_all(d.join(f).parent().unwrap()).unwrap(); fs::write(d.join(f), t).unwrap(); }
+    fs::write(d.join("server.properties"), "server-port=28593\nmotd=Real\nenable-rcon=true\nquery.port=28593\nlevel-seed=42\n").unwrap();
+    let mut s = e.store.get("real-1").unwrap();
+    (s.tunnel.on, s.tunnel.hostname, s.start.with_kiln, s.discord.webhook) = (true, "play.example.com".into(), true, "secret".into());
+    e.store.save(&s).unwrap();
+    let files = |d: &std::path::Path| { let mut v = vec![]; fn go(d: &std::path::Path, v: &mut Vec<(String, Vec<u8>)>) { for f in fs::read_dir(d).unwrap().flatten() { if f.path().is_dir() { go(&f.path(), v) } else { v.push((f.path().display().to_string(), fs::read(f.path()).unwrap())) } } } go(d, &mut v); v.sort(); v };
+    let before = files(&d);
+    let id = copies::copy(&e, "real-1", "Twin", true).unwrap()["id"].as_str().unwrap().to_string();
+    let (c, t) = (e.store.get(&id).unwrap(), e.store.dir(&id));
+    assert!(files(&d) == before, "the real one was only read");
+    assert!(c.port != 28593 && c.copy_of == "real-1" && c.name == "Twin" && !c.tunnel.on && c.tunnel.hostname.is_empty() && !c.start.with_kiln && c.discord.webhook.is_empty() && c.backup_hours == 0);
+    assert_eq!(fs::read_to_string(t.join("world/region/r.0.0.mca")).unwrap(), "chunks");
+    assert_eq!(fs::read_to_string(t.join("plugins/Shop/config.yml")).unwrap(), "a: 1");
+    assert!(!t.join("logs/latest.log").exists() && !t.join("world/session.lock").exists());
+    let p = fs::read_to_string(t.join("server.properties")).unwrap();
+    assert!(p.contains(&format!("server-port={}", c.port)) && p.contains(&format!("query.port={}", c.port)) && p.contains("motd=Twin") && p.contains("enable-rcon=false") && p.contains("level-seed=42"), "{p}");
+    let id2 = copies::copy(&e, "real-1", "Twin", false).unwrap()["id"].as_str().unwrap().to_string();
+    assert!(id2 != id && !e.store.dir(&id2).join("world").exists() && e.store.dir(&id2).join("plugins/Shop/config.yml").exists());
+    assert!(e.store.get(&id2).unwrap().port != c.port);
+    // Both can run together.
+    e.start("real-1").unwrap(); e.start(&id).unwrap();
+    until("both running", || e.phase("real-1") == Phase::Running && e.phase(&id) == Phase::Running);
+    assert!(copies::copy(&e, "real-1", "Third", true).is_err(), "not while it runs");
+    e.stop("real-1").unwrap(); e.stop(&id).unwrap();
+    until("both stopped", || !e.phase("real-1").is_up() && !e.phase(&id).is_up());
+}

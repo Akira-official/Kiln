@@ -299,3 +299,57 @@ fn real_updates() {
     let e = Engine::new(root.clone(), Box::new(|_, _| {}));
     for sort in ["", "downloads", "newest", "updated", "follows"] { let v = addons::search(&e, "fabric-1", "mod", &addons::Ask { kind: "optimization".into(), sort: sort.into(), from: 24, ..Default::default() }).unwrap(); println!("{sort}: {} of {}", v["hits"][0]["title"], v["total"]); assert_eq!(v["hits"].as_array().unwrap().len(), 24) }
 }
+
+/// A real Minecraft server with a stand-in player from the Carpet mod. LAB is a Kiln home whose server "akira-1" had Minecraft's EULA
+/// accepted by its owner; this only works on a copy of it.
+#[test]
+#[ignore]
+fn a_real_player() {
+    use kiln_engine::{copies, items, players};
+    use serde_json::json;
+    let e = Engine::new(std::env::var("LAB").expect("LAB").into(), Box::new(|_, _| {}));
+    let id = match e.store.list().into_iter().find(|s| s.name == "Lab") { Some(s) => s.id, None => {
+        let t = Instant::now();
+        let v = copies::copy(&e, "akira-1", "Lab", false).unwrap();
+        println!("copied in {:.1}s: {v}", t.elapsed().as_secs_f32());
+        let id = v["id"].as_str().unwrap().to_string();
+        assert!(!e.store.dir(&id).join("world").exists(), "without its world");
+        e.reinstall(&id, "fabric", "26.4.1").unwrap();
+        addons::install(&e, &id, "mod", "carpet").unwrap();
+        id
+    } };
+    e.start(&id).unwrap();
+    assert!(wait(110, || e.phase(&id) != Phase::Starting) && e.phase(&id) == Phase::Running, "{:#?}", e.log(&id));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        e.send(&id, "player Steve spawn").unwrap();
+        let on = |n: &str| e.view(&e.store.get(&id).unwrap())["players"].as_array().unwrap().iter().any(|p| p == n);
+        assert!(wait(20, || on("Steve")), "{:#?}", e.log(&id).iter().rev().take(8).collect::<Vec<_>>());
+        let mut bad = vec![];
+        for (what, with) in [("mode", json!({ "mode": "survival" })), ("give", json!({ "item": "minecraft:diamond", "count": 5 })), ("kit", json!({ "kit": "starter" })), ("kit", json!({ "kit": "miner" })), ("kit", json!({ "kit": "fighter" })), ("kit", json!({ "kit": "builder" })), ("heal", json!({})), ("feed", json!({})),
+            ("effect", json!({ "effect": "night_vision" })), ("effect", json!({ "effect": "slow_falling" })), ("clear", json!({})), ("xp", json!({ "levels": 12 })), ("tell", json!({ "text": "hello there" })), ("spawn", json!({})), ("place", json!({ "world": "minecraft:the_nether", "at": [8, 90, 8] })), ("spawn", json!({})),
+            ("time", json!({ "time": "noon" })), ("time", json!({ "time": "night" })), ("weather", json!({ "weather": "rain" })), ("weather", json!({ "weather": "clear" })), ("say", json!({ "text": "Restart soon" })), ("rule", json!({ "rule": "keep_inventory", "on": true })), ("rule", json!({ "rule": "mob_griefing", "on": false }))] {
+            let t = Instant::now();
+            match players::act(&e, &id, "Steve", what, &with) { Ok(()) => println!("ok   {what} {with} {} ms", t.elapsed().as_millis()), Err(x) => bad.push(format!("{what} {with}: {x}")) }
+        }
+        println!("rules {}", players::rules(&e, &id).unwrap());
+        println!("nothing such: {:?}", players::act(&e, &id, "Steve", "give", &json!({ "item": "minecraft:nope", "count": 1 })));
+        e.send(&id, "item replace entity Steve armor.head with minecraft:diamond_helmet[custom_name=\"Lucky\",enchantments={protection:4,unbreaking:3},damage=120]").unwrap();
+        e.send(&id, "item replace entity Steve weapon.offhand with minecraft:shield").unwrap();
+        e.send(&id, "item replace entity Steve enderchest.4 with minecraft:emerald 9").unwrap();
+        e.send(&id, "execute as Steve run damage @s 7").unwrap();
+        sleep(Duration::from_millis(500));
+        players::refresh(&e, &id).unwrap();
+        let p = players::profile(&e, &id, "Steve").unwrap();
+        println!("{}", serde_json::to_string(&p).unwrap());
+        e.send(&id, "gamerule keep_inventory false").unwrap(); e.send(&id, "kill Steve").unwrap(); sleep(Duration::from_millis(900));
+        let log = e.log(&id); println!("{:#?}", log.iter().rev().take(40).rev().collect::<Vec<_>>());
+        assert!(bad.is_empty(), "{bad:#?}");
+        let b = items::book(&e, &id).unwrap();
+        println!("{} items", b.items.len());
+    }));
+    e.stop(&id).unwrap();
+    assert!(wait(40, || !e.phase(&id).is_up()));
+    let p = players::profile(&e, &id, "Steve").unwrap(); println!("after: on {} died {} did {}", p["on"], p["now"]["died"], p["did"]);
+    r.unwrap();
+    println!("skin: {}", { e.feed.came(&id, "Lab", "Notch"); e.feed.is(&id, "Notch", "069a79f4-44e9-4726-a5be-fca90e38aaf5"); players::skin(&e, &id, "Notch").unwrap().map_or(0, |s| s.len()) });
+}

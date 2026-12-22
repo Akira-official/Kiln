@@ -39,6 +39,9 @@ try {
   await at("/banner", 1280, 420); await shot("banner");
   await at("/?shots", 1240, 800); await shot("servers");
   await open("Copper Bay"); await wait(14000); await shot("console");
+  await tabTo("Players"); await wait(900); await js('document.querySelector(".open1 .name").click()'); await wait(1300); await js('document.querySelector("#main").scrollTop=210'); await shot("player");
+  await js('document.querySelector(".who1 .btn").click()'); await wait(1300); await shot("give"); await js('[...document.querySelectorAll("#ask .btn")].find(b=>b.textContent==="Done").click()'); await wait(400);
+  await tabTo("Settings"); await wait(500); await js('[...document.querySelectorAll(".btn")].find(b=>b.textContent.startsWith("Make a copy")).click()'); await wait(700); await shot("copy"); await js('[...document.querySelectorAll("#ask .btn")].find(b=>b.textContent==="Cancel").click()'); await wait(400);
   await tabTo("Network"); await shot("network"); await tabTo("Plugins"); await wait(1400); await shot("plugins"); await tabTo("Discord"); await shot("discord"); await open("Cinder Peak"); await wait(900); await shot("doctor");
   await open("Friends"); await shot("friends"); await open("Cloud backups"); await shot("cloud"); await open("New server"); await shot("create");
   await js('localStorage.look=JSON.stringify({theme:"light"})'); await at("/?shots", 1240, 800); await js("localStorage.clear()"); await shot("light");

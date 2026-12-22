@@ -15,8 +15,8 @@ const run = (btn, job) => (btn ? busy(btn, null, job) : job().catch(oops));
 listen("mods", (e) => step?.(e.payload));
 
 /** Everything that changes a file needs the server off. Offer to do that, and to start it again after. */
-async function whileOff(id, doing, job) {
-  const s = now();
+export async function whileOff(id, doing, job) {
+  const s = S.servers.find((x) => x.id === id);
   if (!isUp(s)) return job();
   if (s.phase === "starting" || s.phase === "stopping") return oops("Wait until the server has finished starting or stopping.");
   const on = s.players?.length || 0;

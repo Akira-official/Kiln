@@ -44,7 +44,7 @@ fn regions(dir: &Path) -> Vec<(i32, i32, u64)> {
         Some((x, z, m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64))
     }).collect()
 }
-fn level(dir: &Path) -> String { prop(dir, "level-name").filter(|l| !l.is_empty() && !l.contains("..") && !l.contains(':') && !l.starts_with(['/', '\\'])).unwrap_or_else(|| "world".into()) }
+pub(crate) fn level(dir: &Path) -> String { prop(dir, "level-name").filter(|l| !l.is_empty() && !l.contains("..") && !l.contains(':') && !l.starts_with(['/', '\\'])).unwrap_or_else(|| "world".into()) }
 /// Minecraft 26.1 moved every world into `dimensions`, and Paper used to keep three folders side by side.
 pub fn dims(dir: &Path) -> Vec<Dim> {
     let lv = level(dir);
@@ -78,7 +78,7 @@ pub fn nice(n: &str) -> String { let n = n.rsplit(':').next().unwrap_or(n).repla
 fn dim(e: &Engine, id: &str, key: &str) -> Res<Dim> { e.store.get(id)?; dims(&e.store.dir(id)).into_iter().find(|d| d.key == key).ok_or_else(|| "That world is not there any more.".into()) }
 
 /// Where new players appear.
-fn start(w: &Path) -> Option<[i64; 3]> {
+pub(crate) fn start(w: &Path) -> Option<[i64; 3]> {
     let raw = unpack(&fs::read(w.join("level.dat")).ok()?, 32 << 20)?;
     let t = Tag::read(&raw)?;
     let d = t.get("Data")?;
@@ -136,7 +136,7 @@ pub fn ask(e: &Engine, id: &str) -> Res<()> {
     e.send(id, "execute as @a run data get entity @s Pos")
 }
 /// Never while something else has the server busy, such as a backup that needs the files left alone.
-fn save(e: &Engine, id: &str) -> Res<()> {
+pub(crate) fn save(e: &Engine, id: &str) -> Res<()> {
     let mut all = e.maps.saving.lock().unwrap();
     if e.is_busy(id) || all.get(id).is_some_and(|s| s.1 && s.0.elapsed() < Duration::from_secs(60)) { return Ok(()) }
     all.insert(id.into(), (Instant::now(), true));

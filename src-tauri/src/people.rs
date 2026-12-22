@@ -106,7 +106,7 @@ pub(crate) fn read_token(token: &str, client: &str, now: u64) -> Res<Person> {
     if email.is_empty() { return Err(bad.into()) }
     Ok(Person { sub: t("sub"), name: check_name(&name).unwrap_or_else(|_| "Player".into()), email })
 }
-fn unbase64(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn unbase64(s: &str) -> Option<Vec<u8>> {
     let (mut out, mut acc, mut bits) = (vec![], 0u32, 0);
     for c in s.trim_end_matches('=').bytes() {
         let n = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'-' | b'+' => 62, b'_' | b'/' => 63, _ => return None };

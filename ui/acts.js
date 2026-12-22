@@ -3,6 +3,7 @@ import { S, go, isUp, kindOf, now, put, reloadServers, start } from "./app.js";
 import { $, ask, busy, call, copy, fill, h, icon, listen, menu, oops, toast, undone } from "./kit.js";
 import { look, setLook } from "./look.js";
 import { reportProblem } from "./report.js";
+import { copyServer, openPlayer } from "./player.js";
 import { TABS, here, pickTab } from "./tabs.js";
 
 const lan = (s) => `${S.about.lanIp || "localhost"}:${s.port}`;
@@ -24,7 +25,7 @@ function acts(s) {
   return [
     !up && ["Start", "play", () => start(s, h("button"))], ["running", "left"].includes(s.phase) && ["Stop", "stop", () => call("stop", { id: s.id })], s.phase === "running" && ["Restart", "redo", () => call("restart", { id: s.id })],
     ["Back up now", "box", () => backUp(s), { off: ["starting", "stopping", "left"].includes(s.phase) || (up && k.family === "bedrock") }], null,
-    link && ["Copy join link", "link", () => copy(link, "Link copied. Anyone who has it can try to join, so share it like a password.")], ["Copy home address", "copy", () => copy(lan(s), "Address copied. It works for anyone on your home network.")], ["Open its folder", "folder", () => call("open_folder", { id: s.id })],
+    link && ["Copy join link", "link", () => copy(link, "Link copied. Anyone who has it can try to join, so share it like a password.")], ["Copy home address", "copy", () => copy(lan(s), "Address copied. It works for anyone on your home network.")], ["Open its folder", "folder", () => call("open_folder", { id: s.id })], ["Make a copy…", "copy", () => copyServer(s), { off: ["starting", "stopping", "left"].includes(s.phase) }],
   ].filter((x) => x !== false && x !== "");
 }
 export const serverMenu = (e, s) => menu(e, [s.name, S.open !== s.id && ["Open", "next", () => go("server", s.id)], ...acts(s), ["Settings", "gear", tab(s, "settings")], null, ["Delete…", "bin", () => removeServer(s), { bad: true, off: isUp(s) }]]);
@@ -38,9 +39,10 @@ function everything() {
   for (const s of all) {
     const near = s === first ? 3 : 0;
     add(s.name, `pic:${s.id}`, () => go("server", s.id), "Open", "open server go", 4 + near);
-    for (const x of acts(s)) if (x && !x[3]?.off) add(`${x[0]}`, x[1], x[2], s.name, { Start: "run launch on", Stop: "off shut", "Back up now": "backup save copy" }[x[0]] || "", 2 + near);
+    for (const x of acts(s)) if (x && !x[3]?.off) add(`${x[0]}`, x[1], x[2], s.name, { Start: "run launch on", Stop: "off shut", "Back up now": "backup save copy", "Make a copy…": "duplicate clone test" }[x[0]] || "", 2 + near);
     for (const [k, t] of TABS(s)) add(t, { console: "term", players: "people", map: "map", files: "folder", settings: "gear", backups: "box", network: "link" }[k] || "next", tab(s, k), s.name, `${k} open go ${k === "map" ? "world 3d" : ""}`, near);
   }
+  for (const s of all) if (kindOf(s).family !== "proxy") for (const p of s.players) add(p, "name", async () => { if (S.page !== "server" || S.open !== s.id) await go("server", s.id); openPlayer(p); }, s.name, "player profile give heal teleport items", 2);
   add("New server", "plus", () => go("make"), "Ctrl N", "create make add", 3);
   for (const [p, i, t, m] of [["home", "home", "All servers", "home"], ["join", "link", "Join with a link", "friend paste"], ["people", "people", "Friends", "roles share"], ["phone", "phone", "Phone control", "mobile remote qr"], ["cloud", "cloud", "Cloud backups", "google drive backup"], ["settings", "gear", "Kiln settings", "options preferences"]]) add(t, i, () => go(p), "", m, 1);
   for (const [t, w] of [["light", "Light theme"], ["dark", "Dark theme"], ["black", "Black theme"], ["system", "Theme that matches Windows"]]) if (look.theme !== t) add(w, "look", () => setLook({ theme: t }), "Look", "mode color colour appearance", -1);

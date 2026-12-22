@@ -86,6 +86,9 @@ pub struct Server {
     /// Name of one of Kiln's pictures, or "own" for a picture the user picked.
     #[serde(default)]
     pub cover: String,
+    /// The server this one was copied from.
+    #[serde(default)]
+    pub copy_of: String,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]

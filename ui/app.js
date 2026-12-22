@@ -144,7 +144,7 @@ function drawServer() {
     if (!step) return;
     const all = [...bar.children], next = all[(all.indexOf(document.activeElement) + step + all.length) % all.length];
     next.focus(); next.click();
-  } }, tabs.map(([k, t]) => h("button", { role: "tab", "aria-selected": String(k === S.tab), tabIndex: k === S.tab ? 0 : -1, onclick: (e) => pick(e.currentTarget, k) }, t)));
+  } }, tabs.map(([k, t]) => h("button", { role: "tab", "aria-selected": String(k === S.tab), tabIndex: k === S.tab ? 0 : -1, onclick: (e) => { if (e.isTrusted) S.who = null; pick(e.currentTarget, k); } }, t)));
   const box = h("div", { className: "server" }, ui.hero, bar, ui.doc, ui.guide, ui.body);
   tint(box, ui.pict, s.cover === "own" ? "own" : ui.pict.getAttribute("src"));
   ui.hero.oncontextmenu = (e) => serverMenu(e, now());
@@ -160,7 +160,7 @@ export function drawHero() {
   ui.pict.classList.toggle("off", !isUp(s));
   const old = $("h1", ui.sign);
   fill(ui.sign,
-    h("div", { className: "grow" }, old && old.textContent === s.name ? old : h("h1", {}, s.name), h("div", { className: "meta" }, state(s), h("span", {}, `${k.name}${["latest", "custom"].includes(s.version) ? "" : " " + s.version}`), s.pack && h("span", { className: "cut" }, s.pack), s.earlyBuild && h("span", { title: "The makers call this build unfinished. Keep backups." }, "Early build"))),
+    h("div", { className: "grow" }, old && old.textContent === s.name ? old : h("h1", {}, s.name), h("div", { className: "meta" }, state(s), h("span", {}, `${k.name}${["latest", "custom"].includes(s.version) ? "" : " " + s.version}`), s.pack && h("span", { className: "cut" }, s.pack), s.copyOf && h("span", { className: "cut" }, `Copy of ${S.servers.find((x) => x.id === s.copyOf)?.name || "a server"}`), s.earlyBuild && h("span", { title: "The makers call this build unfinished. Keep backups." }, "Early build"))),
     h("div", { className: "row" }, ["starting", "stopping", "left"].includes(s.phase) && h("button", { className: "btn bare", onclick: async () => {
       if (await ask("Force it to stop?", "Use this only if the server has frozen. Anything since the last save is lost.", "Force stop")) call("kill", { id: s.id }).catch(oops);
     } }, "Force stop"),

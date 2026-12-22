@@ -9,7 +9,7 @@ export const block = (kind) => h("img", { src: `art/block-${BLOCK[kind] || "ston
 const FIRST = ["vanilla", "paper", "fabric", "pack"];
 const PACK = { id: "pack", name: "Modpack", group: "Modpacks", about: "A ready-made set of mods from Modrinth", eula: true, props: true, addons: [] };
 const IDEAS = ["Mossy Hollow", "Copper Bay", "Lantern Hill", "Foxglove", "Driftwood", "Cinder Peak", "Willowmere", "Badger's Rest"];
-const STAGES = { copy: "Copying your files", server: "Downloading the server", install: "Setting it up", java: "Downloading Java", pack: "Downloading the modpack", mods: "Downloading add-ons" };
+const STAGES = { copy: "Copying your files", copying: "Copying", server: "Downloading the server", install: "Setting it up", java: "Downloading Java", pack: "Downloading the modpack", mods: "Downloading add-ons" };
 
 let progress = null;
 export const onProgress = (p) => progress?.(p);

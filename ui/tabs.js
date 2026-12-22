@@ -4,9 +4,10 @@ import { removeServer } from "./acts.js";
 import { cloudBits } from "./cloud.js";
 import { tabConsole } from "./console.js";
 import { packCard } from "./people.js";
-import { face, ago, $, ask, busy, call, choose, copy, fill, flip, h, icon, memorySlider, menu, oops, plural, prompt, sheet, size, toast, undone, when } from "./kit.js";
+import { face, ago, $, ask, busy, call, choose, copy, enter, fill, flip, h, icon, memorySlider, menu, oops, plural, prompt, sheet, size, toast, undone, when } from "./kit.js";
 import { tabAddons } from "./addons.js";
 import { tabMap } from "./map.js";
+import { avatar, giveItems, moreFor, openPlayer, played, profile, worldCard, copyServer } from "./player.js";
 import { linkState, ownAddress } from "./extras.js";
 import { block, follow, picture2, versionPicker } from "./make.js";
 
@@ -41,7 +42,9 @@ export const pickTab = (k) => { const i = TABS(now()).findIndex((t) => t[0] === 
 // ---- players ------------------------------------------------------------------
 
 function tabPlayers() {
-  const s = now(), k = kindOf(s), bedrock = s.kind.startsWith("bedrock"), box = h("div", { className: "stack", style: { gap: "22px" } });
+  const s = now(), k = kindOf(s);
+  if (S.who?.id === s.id && k.family !== "proxy") { page(profile(S.who.who, still, () => { S.who = null; ui.update = null; tabPlayers(); enter(ui.body.firstChild, -14, 0); })); return enter(ui.body.firstChild, 14, 0); }
+  const bedrock = s.kind.startsWith("bedrock"), box = h("div", { className: "stack", style: { gap: "22px" } });
   page(box);
   const guests = bedrock ? "allowlist" : "whitelist", q = (n) => (n.includes(" ") ? `"${n}"` : n);
   const send = (c, done) => call("send", { id: s.id, command: c }).then(() => { if (done) toast(done); setTimeout(() => still(s.id, "players") && lists(), 700); }, oops);
@@ -49,15 +52,12 @@ function tabPlayers() {
     ui.update = (s) => fill(box, head(s.players.length ? `${plural(s.players.length, "player")} on the network` : "Nobody is on the network", "Players are managed on the servers behind it."), s.players.length > 0 && h("div", { className: "list" }, s.players.map((p) => h("div", { className: "item" }, picture2(null, p), h("b", {}, p)))));
     return ui.update(s);
   }
-  const ban = (p) => send(`ban ${q(p)}`, "").then(() => undone(`${p} is banned.`, () => send(`pardon ${q(p)}`, `${p} can come back.`)));
-  const pmenu = (p) => (e) => menu(e, [p, ["Make operator", "crown", () => send(`op ${q(p)}`, `${p} can use commands.`)], ["Add to guest list", "plus", () => send(`${guests} add ${q(p)}`, `${p} is on the guest list.`)], !bedrock && ["Creative mode", "spark", () => send(`gamemode creative ${q(p)}`, `${p} is in creative mode.`)], !bedrock && ["Survival mode", "spark", () => send(`gamemode survival ${q(p)}`, `${p} is in survival mode.`)], ["Copy name", "copy", () => copy(p, "Name copied.")], null, ["Kick", "out", () => send(`kick ${q(p)}`, `${p} was sent out. They can come back.`)], !bedrock && ["Ban", "close", () => ban(p), { bad: true }]]);
-  const past = h("section"), online = h("div", { className: "stack" }), known = h("div", { className: "form", style: { "align-items": "start" } });
+  let wasOn = null; const earth = h("div"), past = h("section"), online = h("div", { className: "stack" }), known = h("div", { className: "form", style: { "align-items": "start" } });
   const name = h("input", { type: "text", placeholder: "Player name", "aria-label": "Player name", maxLength: 32, spellcheck: false });
   const byName = (cmd, done) => () => { const n = name.value.trim(); if (!(k.family === "bedrock" ? /^[\w .'-]{1,32}$/ : /^\.?\w{1,16}$/).test(n)) return oops("Type a player's exact name first."); send(`${cmd} ${q(n)}`, done(n)); name.value = ""; };
   const act = h("fieldset", { style: { border: 0, padding: 0, margin: 0 }, className: "row" }, h("div", { style: { width: "240px" } }, name), h("button", { className: "btn", onclick: byName(guests + " add", (n) => `${n} is on the guest list.`) }, "Add to guest list"), h("button", { className: "btn", onclick: byName("op", (n) => `${n} can use commands.`) }, "Make operator"), !bedrock && h("button", { className: "btn", onclick: byName("ban", (n) => `${n} is banned.`) }, "Ban"));
-  fill(box, online, h("section", { className: "card stack" }, h("div", {}, h("h3", {}, "Someone who isn't on right now"), h("p", { className: "hint" }, "Type their name, then choose. The server has to be running.")), act), known, past);
-  const played = (n) => (n < 3600 ? plural(Math.max(1, Math.round(n / 60)), "minute") : `${+(n / 3600).toFixed(n < 36000 ? 1 : 0)} hours`);
-  call("folk", { id: s.id }).then((all) => all.length && fill(past, h("h2", { style: { "margin-bottom": "10px" } }, "Who has played"), h("div", { className: "list" }, all.slice(0, 50).map((p) => h("div", { className: "item", oncontextmenu: now()?.phase === "running" ? pmenu(p.name) : null }, face(p.name), h("div", { className: "grow" }, h("b", {}, p.name), h("p", {}, `Played ${played(p.secs)} in ${plural(p.visits, "visit")}`)), h("span", { className: "small soft" }, `Last on ${ago(p.last)}`))))), () => {});
+  fill(box, online, earth, h("section", { className: "card stack" }, h("div", {}, h("h3", {}, "Someone who isn't on right now"), h("p", { className: "hint" }, "Type their name, then choose. The server has to be running.")), act), known, past);
+  call("folk", { id: s.id }).then((all) => all.length && fill(past, h("h2", { style: { "margin-bottom": "10px" } }, "Who has played"), h("div", { className: "list" }, all.slice(0, 50).map((p) => h("div", { className: "item open1", onclick: (e) => e.target.closest("button") || openPlayer(p.name), oncontextmenu: (e) => moreFor(e, p.name) }, avatar(s.id, p.name), h("div", { className: "grow" }, h("button", { className: "name", onclick: () => openPlayer(p.name) }, p.name), h("p", {}, `Played ${played(p.secs)} in ${plural(p.visits, "visit")}`)), h("span", { className: "small soft" }, `Last on ${ago(p.last)}`), icon("next"))))), () => {});
   async function lists() {
     const l = await call("player_lists", { id: s.id }).catch(() => null);
     if (!l || !still(s.id, "players")) return;
@@ -69,9 +69,9 @@ function tabPlayers() {
     const on = s.phase === "running";
     act.disabled = !on;
     fill(online, head(on ? (s.players.length ? `${s.players.length} of ${s.maxPlayers} players on` : "Nobody is on yet") : "The server is off", on ? (s.players.length ? null : "Share the address or link in Network to invite someone.") : "Start it to let people in and manage them."),
-      s.players.length > 0 && h("div", { className: "list" }, s.players.map((p) => h("div", { className: "item", oncontextmenu: pmenu(p) }, picture2(null, p), h("b", { className: "grow cut" }, p),
-        h("button", { className: "btn slim", onclick: () => send(`op ${q(p)}`, `${p} can use commands.`) }, "Make operator"), h("button", { className: "btn slim", onclick: () => send(`kick ${q(p)}`, `${p} was sent out. They can come back.`) }, "Kick"),
-        !bedrock && h("button", { className: "btn slim bad", onclick: () => ban(p) }, "Ban")))));
+      s.players.length > 0 && h("div", { className: "list" }, s.players.map((p) => h("div", { className: "item open1", onclick: (e) => e.target.closest("button") || openPlayer(p), oncontextmenu: (e) => moreFor(e, p) }, avatar(s.id, p), h("button", { className: "name grow cut", onclick: () => openPlayer(p) }, p),
+        on && h("button", { className: "btn slim", onclick: () => giveItems(s.id, p) }, icon("box"), "Give items"), on && h("button", { className: "btn slim", onclick: (e) => busy(e.currentTarget, null, () => call("player_act", { id: s.id, who: p, what: "heal", with: {} }).then(() => toast(`${p} is healed and fed.`))) }, icon("spark"), "Heal"), h("button", { className: "btn slim", "aria-label": `More for ${p}`, onclick: (e) => moreFor(e, p) }, "More")))));
+    if (on !== wasOn) { wasOn = on; fill(earth, on && worldCard(s)); }
     lists();
   };
   ui.update(s);
@@ -251,6 +251,7 @@ function tabSettings() {
       h("div", { className: "form" }, javaLike && h("label", { className: "field" }, "Extra Java options", h("input", { type: "text", className: "mono", value: st.javaFlags, placeholder: "-Dexample=true", spellcheck: false, oninput: (e) => start("javaFlags", e.target.value) })), h("label", { className: "field" }, "Extra server options", h("input", { type: "text", className: "mono", value: st.serverArgs, placeholder: k.family === "java" ? "--forceUpgrade" : "", spellcheck: false, oninput: (e) => start("serverArgs", e.target.value) }))),
       h("div", {}, flip("Start again after a crash", "Up to 3 times in 15 minutes.", st.afterCrash, (on) => start("afterCrash", on)), flip("Start when Kiln opens", "Turn on sign-in start in Kiln settings to make this fully automatic.", st.withKiln, (on) => start("withKiln", on)))),
     h("section", { className: "card row" }, h("span", { className: "chunk" }, block(s.kind)), h("div", { className: "grow" }, h("h2", {}, `${k.name}${["latest", "custom"].includes(s.version) ? "" : " " + s.version}`), h("p", { className: "soft" }, s.build || (k.own ? "Your own file" : "Software and version")), loads), !k.own && h("button", { className: "btn", onclick: () => changeSoftware(s, loads) }, "Change or update")),
+    h("section", { className: "card row" }, h("div", { className: "grow" }, h("h2", {}, "Make a copy"), h("p", { className: "soft" }, "Try mods, settings or a new version on it. This server stays as it is.")), h("button", { className: "btn", onclick: () => copyServer(now()).catch(oops) }, icon("copy"), "Make a copy")),
     h("section", { className: "card row" }, h("div", { className: "grow" }, h("h2", {}, "Delete this server"), h("p", { className: "soft" }, "It moves to the Recycle Bin. Its backups stay.")), h("button", { className: "btn bad", onclick: (e) => busy(e.currentTarget, null, async () => { guard.check = null; await removeServer(s); }) }, icon("bin"), "Delete")), d.bar);
 }
 

@@ -9,7 +9,8 @@ pub struct Event { pub time: u64, pub id: String, pub name: String, /// started,
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Folk { pub first: u64, pub last: u64, pub secs: u64, pub visits: u32 }
+pub struct Folk { pub first: u64, pub last: u64, pub secs: u64, pub visits: u32, /// The number Minecraft files them under.
+    pub uuid: String }
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -59,6 +60,8 @@ impl Feed {
         v.sort_by(|a, b| b.1.last.cmp(&a.1.last));
         v
     }
+    pub fn is(&self, id: &str, who: &str, uuid: &str) { let mut b = self.book.lock().unwrap(); if let Some(f) = b.folk.get_mut(id).and_then(|f| f.get_mut(who)).filter(|f| f.uuid != uuid) { f.uuid = uuid.into(); self.save(&b) } }
+    pub fn uuid(&self, id: &str, who: &str) -> Option<String> { self.book.lock().unwrap().folk.get(id)?.get(who).map(|f| f.uuid.clone()).filter(|u| !u.is_empty()) }
     pub fn forget(&self, id: &str) { let mut b = self.book.lock().unwrap(); b.folk.remove(id); b.played.remove(id); b.events.retain(|e| e.id != id); self.save(&b); }
     pub fn clear(&self) { let mut b = self.book.lock().unwrap(); b.events.clear(); self.save(&b); }
 }

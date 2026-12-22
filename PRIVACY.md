@@ -29,6 +29,8 @@ This is separate from signing in, and off until you connect it.
 
 Kiln keeps a list of recent events, such as starts, crashes and players joining, and how long each player has played on your servers. Links you joined with are remembered so you can join again. When you open the Join page, Kiln looks at the clipboard once and uses the text only if it is a join link. None of this leaves your PC.
 
+A player's profile is read from your own server's files when you open it, and is not sent anywhere.
+
 ## Having it removed
 
 Ask the host to remove you on Kiln's **Friends** page. That deletes your email address, Google's number and your sign-ins from their PC. Your username can stay in their record of recent actions until newer ones replace it. You can also remove Kiln at [myaccount.google.com/connections](https://myaccount.google.com/connections).
@@ -42,6 +44,7 @@ Hosts can clear their own details with **Sign out** on the same page.
 
 ## What else goes online
 
+- To show players' skins, Kiln asks Mojang for them, using the player's public Minecraft account number, and keeps each picture on your PC. Turn off **Show players' skins** in Kiln settings to stop this.
 - When you open a server's Plugins or Mods page, Kiln asks Modrinth about newer versions. It sends a fingerprint (SHA-1) of each plugin or mod file, the game version and the kind of server. The files themselves, and anything about you or your world, are not sent.
 - Kiln contacts the makers of Minecraft server software, Modrinth, Java's publisher and GitHub to list and download what you ask for, and to look for updates.
 - If you turn on a join link or phone control, that traffic passes through Cloudflare.

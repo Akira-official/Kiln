@@ -140,10 +140,13 @@ fn from_jar(jar: &Path, name: &str) -> Res<String> {
 #[derive(PartialEq, Debug)]
 pub enum Heard { Ready, Saved, Joined(String), Left(String), Nothing }
 
+/// Since 26.x Minecraft puts these words in front of what everybody in the game can read.
+pub fn said(msg: &str) -> &str { ["System chat: ", "Player chat: ", "Chat: "].iter().find_map(|p| msg.strip_prefix(p)).unwrap_or(msg) }
+
 pub fn hear(kind: Kind, line: &str) -> Heard {
     // "[12:00:00] [Server thread/INFO]: text", "[12:00:00 INFO]: text", "12:00:00 [INFO] text", "[… INFO] text"
     let Some((_, msg)) = line.split_once("]: ").or_else(|| line.split_once("] ")).or_else(|| line.split_once(" -- ").filter(|_| kind.egg().id == "nanolimbo")) else { return Heard::Nothing };
-    let msg = msg.trim();
+    let msg = said(msg.trim());
     let msg = if kind.egg().id == "powernukkitx" { msg.strip_prefix("[INFO] ").unwrap_or(msg) } else { msg };
     if msg.starts_with("Done (") || msg == "Server started." || msg.starts_with("Listening on /") || msg.starts_with("Server started on /") { return Heard::Ready }
     if msg.starts_with("Saved the game") || msg == "Saved the world" { return Heard::Saved }
@@ -192,6 +195,9 @@ mod tests {
         for (kind, line, want) in [
             ("vanilla", "[12:00:00] [Server thread/INFO]: Steve_1 joined the game", j("Steve_1")),
             ("paper", "[12:00:00 INFO]: Alex joined the game", j("Alex")),
+            ("fabric", "[12:00:00] [Server thread/INFO]: System chat: Alex joined the game", j("Alex")),
+            ("fabric", "[12:00:00] [Server thread/INFO]: System chat: Saved the game", Heard::Saved),
+            ("fabric", "[12:00:00] [Server thread/INFO]: System chat: <Bob> Alex joined the game", Heard::Nothing),
             ("paper", "[12:00:00 INFO]: Alex left the game", Heard::Left("Alex".into())),
             ("forge", "[12:00:00] [Server thread/INFO] [minecraft/DedicatedServer]: Done (2.1s)! For help", Heard::Ready),
             ("vanilla", "2013-04-01 12:00:00 [INFO] Done (2,1s)! For help", Heard::Ready),

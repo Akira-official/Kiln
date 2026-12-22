@@ -118,7 +118,7 @@ pub struct Change {
     pub cover: Option<String>,
 }
 
-fn check_name(name: &str) -> Res<String> {
+pub(crate) fn check_name(name: &str) -> Res<String> {
     let n = name.trim();
     if n.is_empty() { return Err("Give your server a name.".into()) }
     if n.chars().count() > 40 || n.chars().any(char::is_control) { return Err("Keep the name under 40 characters.".into()) }
@@ -262,7 +262,7 @@ impl Engine {
             id: id.into(), name, kind, version, memory_mb: n.memory_mb, port, java: made.java, seed: n.seed.trim().into(), backup_hours: 6, backup_keep: 5,
             early_build: made.early_build, created: now(), launch: made.launch, build: made.build, game, pack: n.pack_name.chars().take(80).collect(), pack_id: n.pack,
             start: Startup { server_args: if kind.egg().from == From::Own { "nogui".into() } else { String::new() }, ..Default::default() },
-            tasks: vec![], crossplay: Default::default(), discord: Default::default(), tunnel: Default::default(), cover: n.cover,
+            tasks: vec![], crossplay: Default::default(), discord: Default::default(), tunnel: Default::default(), cover: n.cover, copy_of: String::new(),
         };
         prepare(dir, &s)?;
         self.store.save(&s)?;
@@ -420,7 +420,7 @@ impl Engine {
                 thread::sleep(Duration::from_millis(40));
                 lines.extend(rx.try_iter().take(400));
                 // The map asks where people are. That is between it and the server.
-                lines.retain(|l| !crate::map::heard(&me, &id, l));
+                lines.retain(|l| !crate::map::heard(&me, &id, l) && !crate::players::heard(&id, l));
                 if lines.is_empty() { continue }
                 let mut changed = false;
                 let was = live.players.lock().unwrap().clone();
@@ -429,7 +429,7 @@ impl Engine {
                     let is = live.players.lock().unwrap().clone();
                     let name = me.store.get(&id).map(|s| s.name).unwrap_or_default();
                     for p in is.difference(&was) { me.feed.came(&id, &name, p); me.emit("tell", json!({ "kind": "joins", "id": id, "title": format!("{p} joined {name}"), "text": if is.len() == 1 { "They are the only one on.".into() } else { format!("{} players are on now.", is.len()) } })) }
-                    for p in was.difference(&is) { me.feed.went(&id, &name, p) }
+                    for p in was.difference(&is) { me.feed.went(&id, &name, p); if let Some(u) = crate::players::uuid(&me.store.dir(&id), p) { me.feed.is(&id, p, &u) } }
                     if is != was { me.emit("feed", json!({})) }
                 }
                 me.emit("console", json!({ "id": id, "lines": lines }));

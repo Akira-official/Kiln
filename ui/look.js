@@ -60,6 +60,7 @@ export function lookCard() {
       field("Spacing", segment([["roomy", "Roomy"], ["compact", "Compact"]], look.room, (room) => setLook({ room }), "Spacing"))),
     h("div", {}, flip("Colour each server from its picture", "Buttons on a server's page take the strongest colour in its cover.", look.covers, (covers) => setLook({ covers })),
       flip("See-through side", "Lets your wallpaper shine through softly. Needs Windows 11. Turn it off on a slow PC.", look.glass, (glass) => setLook({ glass })),
+      flip("Show players' skins", "Kiln asks Minecraft's own skin service for the skins of people who played on your servers.", localStorage.skins !== "off", (on) => (localStorage.skins = on ? "on" : "off")),
       flip("Less motion", "Things appear at once instead of sliding. Also follows Windows' own setting.", look.motion === "less", (on) => setLook({ motion: on ? "less" : "full" }))));
 }
 

@@ -28,7 +28,7 @@ const SECRET: [&str; 12] = ["password", "passwd", "token", "secret", "webhook", 
 pub fn clean(line: &str, names: &[String]) -> String {
     // What people say to each other is nobody's business, and commands can hold passwords.
     let body = line.find("]: ").map_or(0, |i| i + 3);
-    let said = line[body..].trim_start_matches("[Not Secure] ");
+    let said = crate::launch::said(&line[body..]).trim_start_matches("[Not Secure] ");
     if said.starts_with('<') && said.contains("> ") { return format!("{}(chat message hidden)", &line[..body]) }
     if let Some(i) = line.find("issued server command:") { return clean(&line[..i], names) + "issued server command: (hidden)" }
     let low = line.to_lowercase();
@@ -133,6 +133,7 @@ mod tests {
         assert_eq!(c("[12:00:00 INFO]: Steve_9[/203.0.113.9:51234] logged in"), "[12:00:00 INFO]: Player1[/(address hidden)] logged in");
         assert_eq!(c("[12:00:00 INFO]: <Steve_9> my door code is 1234"), "[12:00:00 INFO]: (chat message hidden)");
         assert_eq!(c("[12:00:00 INFO]: [Not Secure] <Bob> hi"), "[12:00:00 INFO]: (chat message hidden)");
+        assert_eq!(c("[12:00:00 INFO]: System chat: <Bob> my code is 1234"), "[12:00:00 INFO]: (chat message hidden)");
         assert_eq!(c("[1 INFO]: Steve_9 issued server command: /login hunter2"), "[1 INFO]: Player1 issued server command: (hidden)");
         for (s, gone) in [("rcon.password=hunter2", "hunter2"), ("Webhook: https://discord.com/api/webhooks/1/abc", "abc"), ("see https://quiet-river.trycloudflare.com/join?k=1", "quiet"), ("open mclink://abc.example/x now", "example"), ("mail me@home.org please", "home.org"), ("id 069a79f4-44e9-4726-a5be-fca90e38aaf5", "069a"), (r"at C:\Users\Anna Lee\Kiln\servers\x", "Anna"), ("Bot token is: MTk4NjIyNDgzNDcx", "MTk4"), ("from [2001:db8::7]:25565", "db8")] { assert!(!c(s).contains(gone), "{} -> {}", s, c(s)) }
         // What helps stays: errors, versions and well known sites.

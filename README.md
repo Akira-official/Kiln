@@ -34,6 +34,17 @@ Every Java server has a **Map** tab. See the world from above with your players 
 - Follow a player, fly through the world, change the time of day, mark places and save pictures.
 - If Minecraft: Java Edition is installed on the PC, the 3D view uses its textures. If not, Kiln draws its own. Kiln includes no Minecraft textures. The picture above uses stand-in ones made for this page.
 
+## Look after your players
+
+![A player's profile in Kiln, with their skin, inventory and health](docs/images/player.webp)
+
+Click a player to see what they carry and wear, how they are doing and what they have done, even when they are away.
+
+- **Give items** from a list of everything in the game, with pictures and search, or hand out a ready-made kit.
+- **Heal, feed, move or message** them, or change their game mode, with a click.
+- **Change the time, the weather and rules** such as keeping items on death.
+- Item pictures come from the Minecraft on your PC, if you have it. Kiln includes none. The skins and items above were drawn for this page.
+
 ## What it does
 
 | | |
@@ -47,6 +58,8 @@ Every Java server has a **Map** tab. See the world from above with your players 
 | **Phone control** | Scan a code to start, stop and use the console from anywhere. There is no app to install. |
 | **Discord posts** | Joins, crashes, online and offline, and the join link, in a channel you choose. |
 | **World map** | Your world from above and in 3D, with players on it and no plugin needed. Grow it as far as you like. |
+| **Player profiles** | Skin, health, inventory, ender chest, statistics and advancements for everyone who has played. Give items, heal and move players without commands. |
+| **Copy a server** | Make a test copy in one step and try anything on it. The real server stays as it is. |
 | **Crash doctor** | Says why a server crashed in plain words, and fixes common causes with one click. Every fix can be undone, and logs stay on your PC. |
 | **Plugins and mods** | Browse Modrinth by type, read about a mod and see its pictures, and install what fits your version. Update one or all of them, with undo. Kiln warns you before you remove something others need. |
 | **Backups and schedules** | Back up, restart or run commands on a timer. Restoring saves the current world first. |
@@ -57,6 +70,7 @@ Every Java server has a **Map** tab. See the world from above with your players 
 <table>
 <tr><td width="50%"><img src="docs/images/create.webp" alt="Choosing a server type"><br><b>Everything on one page</b></td><td width="50%"><img src="docs/images/servers.webp" alt="The list of servers"><br><b>All your servers at a glance</b></td></tr>
 <tr><td><img src="docs/images/map.webp" alt="The world map from above, with players"><br><b>Your world from above</b></td><td><img src="docs/images/land.webp" alt="Choosing how much more land to make"><br><b>Make more land with one button</b></td></tr>
+<tr><td><img src="docs/images/give.webp" alt="Choosing an item to give a player"><br><b>Give anything, without commands</b></td><td><img src="docs/images/copy.webp" alt="Making a test copy of a server"><br><b>Try it on a copy first</b></td></tr>
 <tr><td><img src="docs/images/doctor.webp" alt="The crash doctor naming a missing mod and offering to install it"><br><b>Crashes explained, and fixed in one click</b></td><td><img src="docs/images/discord.webp" alt="Choosing what Kiln posts to Discord"><br><b>News in your Discord channel</b></td></tr>
 <tr><td><img src="docs/images/network.webp" alt="Network settings"><br><b>Every way in, in one place</b></td><td><img src="docs/images/plugins.webp" alt="A server's plugins, with two updates ready"><br><b>Plugins and mods, kept up to date</b></td></tr>
 <tr><td><img src="docs/images/cloud.webp" alt="Copies of servers in Google Drive"><br><b>Copies in your own Google Drive</b></td><td><img src="docs/images/light.webp" alt="Kiln in its light theme"><br><b>Light, dark or black</b></td></tr>
@@ -99,7 +113,7 @@ Free links change each time a server starts. With a domain on Cloudflare you can
 
 ## Privacy and safety
 
-- Kiln collects nothing. It goes online to list and download what you ask for, to keep Java safe, to look for its own updates, and for the links, Discord posts and Google Drive backups you turn on.
+- Kiln collects nothing. It goes online to list and download what you ask for, to keep Java safe, to look for its own updates, to show players' skins (you can turn that off), and for the links, Discord posts and Google Drive backups you turn on.
 - Updates are checked against a key built into the app. One that isn't signed by the publisher is thrown away.
 - Webhooks, tunnel tokens and the Google Drive key are encrypted with your Windows account.
 - With Google Drive connected, Kiln can only reach the files it put there. Copies include your server's settings, and some plugins keep passwords in theirs.
@@ -111,7 +125,7 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ## Good to know
 
-Kiln is young. Starting, stopping, links, Geyser start-up, phone control, the world map with Minecraft 26.4, and setting up Fabric and NeoForge for friends were tested with real server software, but joining with every type and version has not been. Please [open an issue](https://github.com/Akira-official/Kiln/issues) if something is off.
+Kiln is young. Starting, stopping, links, Geyser start-up, phone control, the world map, player actions and server copies with Minecraft 26.4, and setting up Fabric and NeoForge for friends were tested with real server software, but joining with every type and version has not been. Please [open an issue](https://github.com/Akira-official/Kiln/issues) if something is off.
 
 ## Build it yourself
 

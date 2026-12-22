@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use kiln_engine::{
+use kiln_engine::{copies, items, players,
     addons, backup, bin, catalog::{self, Kind}, files, install, mods,
     run::{self, Change, Engine, NewServer},
     play, store, tasks, tunnel, update,
@@ -67,6 +67,22 @@ fn feed(e: E) -> Vec<Value> { e.feed.recent(120).into_iter().map(|x| serde_json:
 fn feed_clear(e: E) { e.feed.clear() }
 #[tauri::command(async)]
 fn folk(e: E, id: String) -> Vec<Value> { e.feed.folk(&id).into_iter().map(|(n, f)| serde_json::json!({ "name": n, "first": f.first, "last": f.last, "secs": f.secs, "visits": f.visits })).collect() }
+#[tauri::command(async)]
+fn player(e: E, id: String, who: String, fresh: bool) -> Res<Value> { if fresh { players::refresh(&e, &id)? } players::profile(&e, &id, &who) }
+#[tauri::command(async)]
+fn player_skin(e: E, id: String, who: String) -> Res<Option<String>> { players::skin(&e, &id, &who) }
+#[tauri::command(async)]
+fn player_act(e: E, id: String, who: String, what: String, with: Value) -> Res<()> { players::act(&e, &id, &who, &what, &with) }
+#[tauri::command(async)]
+fn world_rules(e: E, id: String) -> Res<Value> { players::rules(&e, &id) }
+#[tauri::command(async)]
+fn items_all(e: E, id: String) -> Res<Vec<(String, String)>> { Ok(items::book(&e, &id)?.items.clone()) }
+#[tauri::command(async)]
+fn items_look(e: E, id: String, ids: Vec<String>) -> Res<Value> { items::pictures(&e, &id, &ids) }
+#[tauri::command(async)]
+fn copy_size(e: E, id: String) -> Res<[u64; 3]> { copies::size(&e, &id) }
+#[tauri::command(async)]
+fn copy_make(e: E, id: String, name: String, world: bool) -> Res<Value> { copies::copy(&e, &id, &name, world) }
 #[tauri::command(async)]
 fn drive(e: E) -> Value { e.drive.view(&e) }
 #[tauri::command(async)]
@@ -388,13 +404,7 @@ fn cover_pick(e: E, id: String) -> Res<bool> {
 fn cover(e: E, id: String) -> Res<String> {
     e.store.get(&id)?;
     let (x, b) = COVERS.iter().find_map(|x| std::fs::read(e.store.dir(&id).join(format!(".kiln-cover.{x}"))).ok().map(|b| (x, b))).ok_or("That picture is gone.")?;
-    const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = format!("data:image/{};base64,", if *x == "jpg" { "jpeg" } else { x });
-    for c in b.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for (i, s) in [18, 12, 6, 0].iter().enumerate() { out.push(if i > c.len() { '=' } else { ABC[(n >> s & 63) as usize] as char }) }
-    }
-    Ok(out)
+    Ok(items::data_url(if *x == "jpg" { "jpeg" } else { x }, &b))
 }
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -485,7 +495,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .invoke_handler(tauri::generate_handler![map_paint, map_view, map_ask, map_grow, map_halt, map_tile, map_far, map_patch, map_spot, map_rest, map_keep, report_make, report_open, about, look, bell, bell_set, bell_test, clip_link, graph, bring_back, order_set, world_import, drop_look, feed, feed_clear, folk, drive, drive_start, drive_poll, drive_leave, drive_choose, drive_space, drive_all, drive_push, drive_stop, drive_drop, drive_restore, drive_revive, doctor_fix, doctor_undo, doctor_dismiss, kinds, servers, versions, pack_search, pack_versions, create, change, reinstall, delete, agree, start, stop, restart, kill, send, log, stats,
             props, set_props, addon_search, addon_updates, addon_update, addon_undo, addon_hold, addon_off, addon_detail, addon_find, open_web, addon_list, addon_files, addon_install, addon_toggle, addon_remove, backups, backup_now, backup_restore, backup_delete,
-            files_list, file_read, file_write, file_make, file_rename, file_delete, file_import, file_extract, player_lists, tunnel_set, tunnel_renew, crossplay_set, discord_set, discord_test, update, update_check, update_get, update_choose, update_install, phone, phone_set, phone_renew, people, person_save, person_renew, person_remove, me_set, me_out, google_start, google_poll, pack_need, pack_save, join_look, join_setup, join_open, join_list, join_close,
+            player, player_skin, player_act, world_rules, items_all, items_look, copy_size, copy_make, files_list, file_read, file_write, file_make, file_rename, file_delete, file_import, file_extract, player_lists, tunnel_set, tunnel_renew, crossplay_set, discord_set, discord_test, update, update_check, update_get, update_choose, update_install, phone, phone_set, phone_renew, people, person_save, person_renew, person_remove, me_set, me_out, google_start, google_poll, pack_need, pack_save, join_look, join_setup, join_open, join_list, join_close,
             pick, cover_pick, cover, set_at_login, open_folder, open_link])
         .setup(|app| {
             let h = app.handle().clone();

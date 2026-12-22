@@ -36,7 +36,7 @@ pub fn list(e: &Engine, id: &str) -> Res<Vec<Value>> {
 }
 
 /// What a backup holds. Paper keeps the Nether and the End beside the main world.
-fn worlds(dir: &Path, kind: Kind) -> Res<Vec<String>> {
+pub(crate) fn worlds(dir: &Path, kind: Kind) -> Res<Vec<String>> {
     match kind.egg().family {
         Family::Java => {
             let level = prop(dir, "level-name").filter(|l| !l.is_empty()).unwrap_or_else(|| "world".into());

@@ -17,7 +17,7 @@ pub const UPRIGHT: u32 = 1 << 17 | 16 << 23;
 const MOST: usize = 2047;
 
 type Piece = (String, [i32; 4]);
-struct Sheet { w: usize, h: usize, px: Vec<u8> }
+pub(crate) struct Sheet { pub w: usize, pub h: usize, pub px: Vec<u8> }
 #[derive(Default)]
 pub struct Paint { names: HashMap<String, u32>, pub pixels: Vec<u8>, clear: Vec<bool>, solid: Vec<bool>, recipes: HashMap<String, Box<str>>, sheets: HashMap<String, Sheet>, cut: HashMap<Piece, u32>, asked: Mutex<Vec<Piece>>, same: HashMap<[u8; 32], u32> }
 static FROM: RwLock<(Option<PathBuf>, Option<PathBuf>)> = RwLock::new((None, None));
@@ -27,6 +27,10 @@ static PAINT: RwLock<Option<Arc<Paint>>> = RwLock::new(None);
 pub fn read_from(file: Option<PathBuf>) { FROM.write().unwrap().0 = file }
 /// Look for the game here once a map needs it, and not before.
 pub fn look_in(roaming: Option<PathBuf>) { FROM.write().unwrap().1 = roaming }
+/// Somebody chose the file, so no other is looked at.
+pub fn told() -> bool { FROM.read().unwrap().0.is_some() }
+/// The game's own file on this PC.
+pub fn game() -> Option<PathBuf> { let f = FROM.read().unwrap().clone(); f.0.or_else(|| find(&f.1?)) }
 pub fn paint() -> Arc<Paint> {
     if let Some(p) = &*PAINT.read().unwrap() { return p.clone() }
     let mut slot = PAINT.write().unwrap();
@@ -88,7 +92,7 @@ fn slim(s: &str) -> String {
     let (mut quoted, mut held) = (false, false);
     s.chars().filter(|c| { if held { held = false; return true } match c { '\\' if quoted => held = true, '"' => quoted = !quoted, _ => {} } quoted || !c.is_whitespace() }).collect()
 }
-fn open(raw: &[u8]) -> Option<Sheet> {
+pub(crate) fn open(raw: &[u8]) -> Option<Sheet> {
     let mut d = png::Decoder::new(std::io::Cursor::new(raw));
     d.set_transformations(png::Transformations::normalize_to_color8());
     let mut r = d.read_info().ok()?;
