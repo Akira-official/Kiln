@@ -76,6 +76,8 @@ fn unlz4(mut b: &[u8], most: usize) -> Option<Vec<u8>> {
 
 #[derive(Default)]
 pub struct Known { by_name: HashMap<String, u16>, pub looks: Vec<Look> }
+/// Every number in a chunk points in here, so this is only for when no chunk is left.
+pub(crate) fn forget_blocks() { let mut k = KNOWN.write().unwrap(); k.by_name = HashMap::with_hasher(Plain); k.looks = vec![] }
 pub static KNOWN: RwLock<Known> = RwLock::new(Known { by_name: HashMap::with_hasher(Plain), looks: vec![] });
 type HashMap<K, V> = std::collections::HashMap<K, V, Plain>;
 /// A fixed hasher, so the table can be made before the program starts. Names come from the user's own worlds.

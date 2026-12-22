@@ -147,7 +147,7 @@ fn dress(l: &mut Look, full: &str, state: &[(&str, &str)]) {
     if g.empty() || full.split_once(':').is_some_and(|(m, _)| m != "minecraft") { return }
     let n = l.name.as_str();
     let num = |k: &str| state.iter().find(|p| p.0 == k).and_then(|p| p.1.parse::<u32>().ok()).unwrap_or(0);
-    l.quads = crate::model::quads(g, n, state);
+    l.quads = crate::model::quads(&g, n, state);
     if matches!(n, "lava" | "flowing_lava") { let i = g.layer("block/lava_still"); if i > 0 { l.quads = crate::model::block(i, l.boxes[0][4]) } }
     if l.quads.is_empty() { return }
     l.cross = crate::model::is_cross(&l.quads).unwrap_or(0);

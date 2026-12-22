@@ -71,6 +71,8 @@ void main() {
   // The game's own picture of this side, lying the way its recipe says.
   uint lies = vSkin >> 15; vec2 along = vPx * vec2((lies & 2u) > 0u ? -1. : 1., (lies & 4u) > 0u ? -1. : 1.); if ((lies & 1u) > 0u) along = along.yx;
   vec2 st = (vec2(vSkin >> 18 & 31u, vSkin >> 23 & 31u) + along) / 16., gx = dFdx(st), gy = dFdy(st);
+  // Up close every pixel of the picture is a clean square, with an edge one screen pixel soft. Some graphics cards blur them if left to it.
+  { vec2 t = st * 16., w = max((abs(gx) + abs(gy)) * 16., vec2(1e-4)), e = floor(t + .5); if (max(w.x, w.y) < 1.) st = (e + clamp((t - e) / w, -.5, .5)) / 16.; }
   if ((vSkin & 8192u) > 0u) { int r = int(rnd * 3.999); st = r == 0 ? st : r == 1 ? vec2(st.y, -st.x) : r == 2 ? -st : vec2(-st.y, st.x); }
 #ifdef ODD
   if (uDepth) { if (skin ? textureGrad(uPics, vec3(st, float(vSkin & 4095u)), gx, gy).a < .4 : m == 10 || m == 14) discard; o = vec4(0.); return; }
@@ -181,7 +183,7 @@ export function make3d(canvas, world, on) {
     const n = data?.byteLength > 4 ? new DataView(data).getUint32(0, true) : 0; if (n < 2 || n > gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS)) return false;
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, pics); gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.SRGB8_ALPHA8, 16, 16, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(data, 4, n * 1024)); gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
     const t = (k, v) => gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v), sharp = gl.getExtension("EXT_texture_filter_anisotropic");
-    t(gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR); t(gl.TEXTURE_MAG_FILTER, gl.NEAREST); t(gl.TEXTURE_WRAP_S, gl.REPEAT); t(gl.TEXTURE_WRAP_T, gl.REPEAT); if (sharp) gl.texParameterf(gl.TEXTURE_2D_ARRAY, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+    t(gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR); t(gl.TEXTURE_MAG_FILTER, gl.LINEAR); t(gl.TEXTURE_WRAP_S, gl.REPEAT); t(gl.TEXTURE_WRAP_T, gl.REPEAT); if (sharp) gl.texParameterf(gl.TEXTURE_2D_ARRAY, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 8);
     skinned = true; wake(200); return true;
   }
   const land = gl.createVertexArray(); gl.bindVertexArray(land);
@@ -354,6 +356,8 @@ export function make3d(canvas, world, on) {
     folk(list) { for (const f of folk) if (f.vao) { gl.deleteVertexArray(f.vao); gl.deleteBuffer(f.buffer); } folk = list; wake(); }, move() { wake(); },
     project(x, y, z) { const p = [x - eye[0], y - eye[1], z - eye[2]], d = dot(p, F); return d < .5 ? null : [(dot(p, R) / (d * TAN * W / H) + 1) / 2, (1 - dot(p, U) / (d * TAN)) / 2, d]; },
     time() { draw(performance.now()); }, picture() { draw(performance.now()); return new Promise((r) => canvas.toBlob(r, "image/png")); },
-    dress, end() { dead = true; running = false; cancelAnimationFrame(frameId); gl.getExtension("WEBGL_lose_context")?.loseContext(); } };
+    dress, end() { dead = true; running = false; cancelAnimationFrame(frameId); if (gl.isContextLost()) return;
+      // Hand everything back at once, not whenever the system gets round to it.
+      for (const p of patches.values()) drop(p); patches.clear(); for (const l of lands.values()) if (l.paint) { gl.deleteTexture(l.paint); gl.deleteTexture(l.tex); } lands.clear(); gl.deleteTexture(pics); gl.deleteTexture(shade); gl.deleteFramebuffer(shadeTo); canvas.width = canvas.height = 1; gl.flush(); gl.getExtension("WEBGL_lose_context")?.loseContext(); } };
   return api;
 }

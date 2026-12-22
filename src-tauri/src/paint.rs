@@ -1,7 +1,7 @@
 //! Minecraft's own block pictures and recipes, read from the copy of the game already on this PC, so the 3D map looks like the game.
 //! Kiln ships none of them, changes none of them and sends them nowhere. Without the game, the map uses Kiln's own patterns.
 use serde_json::Value;
-use std::{collections::HashMap, fs, io::Read, path::{Path, PathBuf}, sync::{Mutex, OnceLock, RwLock}};
+use std::{collections::HashMap, fs, io::Read, path::{Path, PathBuf}, sync::{Arc, Mutex, RwLock}};
 
 pub const SIZE: usize = 16;
 const PIC: usize = SIZE * SIZE * 4;
@@ -20,14 +20,26 @@ type Piece = (String, [i32; 4]);
 struct Sheet { w: usize, h: usize, px: Vec<u8> }
 #[derive(Default)]
 pub struct Paint { names: HashMap<String, u32>, pub pixels: Vec<u8>, clear: Vec<bool>, solid: Vec<bool>, recipes: HashMap<String, Box<str>>, sheets: HashMap<String, Sheet>, cut: HashMap<Piece, u32>, asked: Mutex<Vec<Piece>>, same: HashMap<[u8; 32], u32> }
-static FROM: RwLock<Option<PathBuf>> = RwLock::new(None);
-static PAINT: OnceLock<Paint> = OnceLock::new();
+static FROM: RwLock<(Option<PathBuf>, Option<PathBuf>)> = RwLock::new((None, None));
+static PAINT: RwLock<Option<Arc<Paint>>> = RwLock::new(None);
 
 /// Where to read the pictures from. It counts only before the first world is opened.
-pub fn read_from(file: Option<PathBuf>) { *FROM.write().unwrap() = file }
-pub fn paint() -> &'static Paint { PAINT.get_or_init(|| FROM.read().unwrap().as_ref().and_then(|f| load(f)).unwrap_or_default()) }
+pub fn read_from(file: Option<PathBuf>) { FROM.write().unwrap().0 = file }
+/// Look for the game here once a map needs it, and not before.
+pub fn look_in(roaming: Option<PathBuf>) { FROM.write().unwrap().1 = roaming }
+pub fn paint() -> Arc<Paint> {
+    if let Some(p) = &*PAINT.read().unwrap() { return p.clone() }
+    let mut slot = PAINT.write().unwrap();
+    if let Some(p) = &*slot { return p.clone() }
+    let from = FROM.read().unwrap().clone();
+    let p = Arc::new(from.0.or_else(|| find(&from.1?)).and_then(|f| load(&f)).unwrap_or_default());
+    *slot = Some(p.clone());
+    p
+}
+/// Only while no world is being read: what is known about blocks refers to these.
+pub(crate) fn drop_all() { *PAINT.write().unwrap() = None }
 /// How many pictures there are, then the pictures, 16 by 16 each.
-pub fn packed() -> Vec<u8> { let p = &paint().pixels; let mut o = ((p.len() / PIC) as u32).to_le_bytes().to_vec(); o.extend(p); o }
+pub fn packed() -> Vec<u8> { let g = paint(); let p = &g.pixels; let mut o = ((p.len() / PIC) as u32).to_le_bytes().to_vec(); o.extend(p); o }
 
 /// The most complete game file of the usual launchers. `roaming` is the folder where they keep theirs.
 pub fn find(roaming: &Path) -> Option<PathBuf> {

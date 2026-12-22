@@ -26,7 +26,7 @@ Free, open source, no ads, no tracking and no account.
 
 ![A village in Kiln's 3D world map, with players on it](docs/images/map3d.webp)
 
-Every Java server has a **Map** tab. See the world from above with your players on it, then zoom in and it becomes 3D, with real sunlight, shadows and water. It works with the server on or off and needs no plugin or mod.
+Every Java server has a **Map** tab. See the world from above with your players on it, then zoom in and it becomes 3D, with real sunlight, shadows and water. It works with the server on or off and needs no plugin or mod. New world mostly empty? **Make more land** has Minecraft fill it in, as far out as you like.
 
 - Follow a player, fly through the world, change the time of day, mark places and save pictures.
 - If Minecraft: Java Edition is installed on the PC, the 3D view uses its textures. If not, Kiln draws its own. Kiln includes no Minecraft textures. The picture above uses stand-in ones made for this page.

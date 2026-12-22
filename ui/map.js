@@ -73,10 +73,15 @@ export function tabMap() {
     let n = 0; for (const v of seen.values()) n += v;
     const g = data?.growing?.world === world?.key ? data?.growing : null, up = now()?.phase === "running";
     hint.hidden = !world || (!g && (mode === "3d" || seen.size < regions.size || n > 200 * 256)); if (hint.hidden) return;
-    const can = up && world.key.includes(":") && !world.key.startsWith("folder:"), what = g ? "g" + g.done : String(can); if (hint.dataset.what === what) return; hint.dataset.what = what;
-    if (g) return fill(hint, h("span", {}, g.done ? `Making land around the start: ${Math.round(g.done / g.of * 100)}%` : "Making land around the start…"), h("progress", { max: g.of, value: g.done, "aria-label": "Land made" }));
-    return fill(hint, h("span", {}, can ? "Minecraft has only made a small part of this world so far." : "Minecraft has only made a small part of this world so far. Start the server to make more."), can && h("button", { className: "btn hot", onclick: (e) => busy(e.currentTarget, "Starting…", async () => { await call("map_grow", { id, world: world.key }); await refresh(); }) }, "Fill in around the start"));
+    const can = up && world.key.includes(":") && !world.key.startsWith("folder:"), what = g ? "g" + g.done + g.stopping : String(can); if (hint.dataset.what === what) return; hint.dataset.what = what;
+    if (g) return fill(hint, h("span", {}, g.stopping ? "Stopping…" : g.of ? `Making land: ${Math.round(g.done / g.of * 100)}%` : `Making land: ${g.done.toLocaleString()} chunks so far`), g.of > 0 && h("progress", { max: g.of, value: g.done, "aria-label": "Land made" }), !g.stopping && h("button", { className: "btn", onclick: (e) => busy(e.currentTarget, "Stopping…", async () => { await call("map_halt", { id }); await refresh(); }) }, "Stop"));
+    return fill(hint, h("span", {}, can ? "Minecraft has only made a small part of this world so far." : "Minecraft has only made a small part of this world so far. Start the server to make more."), can && h("button", { className: "btn hot", onclick: (e) => busy(e.currentTarget, "Starting…", () => more(1)) }, "Fill in around the start"));
   }
+  /** Has Minecraft make more land, around the start or a chosen place. No rings at all means: until told to stop. */
+  async function more(rings, place = null) { await call("map_grow", { id, world: world.key, place, rings }); await refresh(); if (!place && mode === "2d" && rings !== 1) { const c = centre(); want = { x: c.x, z: c.z, s: Math.min(W, H) / (512 * (rings || 3)) * .9 }; wake(); } }
+  const makes = () => world && world.key.includes(":") && !world.key.startsWith("folder:");
+  const growMenu = (e) => now()?.phase !== "running" ? toast("Start the server first. Minecraft itself makes the land.") : data.growing ? toast("It is already making land. Stop that first.") : menu(e, ["Make more land around the start",
+    ["500 blocks across, about 25 MB", "next", () => more(1)], ["1,000 blocks across, about 90 MB", "next", () => more(2)], ["2,000 blocks across, about 350 MB", "next", () => more(4)], ["4,000 blocks across, about 1.5 GB", "next", () => more(8)], null, ["Keep going while the map is open", "map", () => more(0)]]);
 
   // ---- people, the start point and pins ----
   function build() {
@@ -114,7 +119,7 @@ export function tabMap() {
   function spotMenu(e, p, who) {
     const up = now()?.phase === "running", players = data.players.filter((x) => x.on);
     const bring = (n) => async () => { const y = p.y ?? (await invoke("map_spot", { world: world.key, x: p.x, z: p.z }))?.y; if (y == null) throw "Nobody has been there yet, so there may be no ground."; await call("send", { id, command: `execute in ${world.key} run tp ${n} ${p.x + .5} ${y + 1} ${p.z + .5}` }); toast(`Moving ${n} there.`); };
-    menu(e, [who ? who.name : `${p.x}, ${p.y ?? "?"}, ${p.z}`, ["Copy coordinates", "copy", () => copy([p.x, p.y, p.z].filter((v) => v != null).join(" "), "Coordinates copied.")], ["Mark this place", "pin", () => addPin(p)], mode === "2d" && !no3d && ["See it in 3D", "box", () => dive(p.x, p.z)],
+    menu(e, [who ? who.name : `${p.x}, ${p.y ?? "?"}, ${p.z}`, ["Copy coordinates", "copy", () => copy([p.x, p.y, p.z].filter((v) => v != null).join(" "), "Coordinates copied.")], ["Mark this place", "pin", () => addPin(p)], up && makes() && !data.growing && ["Make land around here", "map", () => more(1, [Math.floor(p.x), Math.floor(p.z)])], mode === "2d" && !no3d && ["See it in 3D", "box", () => dive(p.x, p.z)],
       up && !world.roof && world.key.includes(":") && players.length > 0 && null, ...(up && !world.roof && world.key.includes(":") ? players.filter((x) => x.name !== who?.name).slice(0, 8).map((x) => [`Bring ${x.name} here`, "next", bring(x.name)]) : [])].filter((x) => x !== false && x !== 0));
   }
 
@@ -205,7 +210,7 @@ export function tabMap() {
     if (!world) return; const three2 = mode === "3d";
     const ways = data.worlds.map((w) => [w.key, w.name]);
     fill(top, ways.length > 1 && (ways.length < 5 ? segment(ways, world.key, (k) => pick(k), "World") : choose(ways, world.key, (k) => pick(k), { "aria-label": "World" })), !no3d && segment([["2d", "Map"], ["3d", "3D"]], mode, (m) => (m === "3d" ? dive() : surface(2)), "View"), h("i", { className: "spin" }));
-    fill(tools, btn("grow", "Fill the window", () => wide()), three2 && btn("fly", "Fly through it (F)", () => flight(!three.set.fly), three.set.fly), btn("photo", "Save a picture", (e) => picture(e.currentTarget)), btn("gear", "Map options", options), h("span", { className: "gap" }), three2 && h("button", { className: "btn sq", title: "Face north", "aria-label": "Face north", onclick: () => three.jump(three.goal.x, three.goal.z, { yaw: Math.round(three.goal.yaw / (2 * Math.PI)) * 2 * Math.PI }) }, needle), btn("plus", "Zoom in", () => zoom(1.7)), btn("minus", "Zoom out", () => zoom(1 / 1.7)));
+    fill(tools, btn("grow", "Fill the window", () => wide()), three2 && btn("fly", "Fly through it (F)", () => flight(!three.set.fly), three.set.fly), makes() && btn("map", "Make more land", growMenu), btn("photo", "Save a picture", (e) => picture(e.currentTarget)), btn("gear", "Map options", options), h("span", { className: "gap" }), three2 && h("button", { className: "btn sq", title: "Face north", "aria-label": "Face north", onclick: () => three.jump(three.goal.x, three.goal.z, { yaw: Math.round(three.goal.yaw / (2 * Math.PI)) * 2 * Math.PI }) }, needle), btn("plus", "Zoom in", () => zoom(1.7)), btn("minus", "Zoom out", () => zoom(1 / 1.7)));
     sun.hidden = !three2 || mood() !== 0; const t = h("b", {}, clock(opt.hour)), r = h("input", { type: "range", min: 0, max: 24, step: .25, value: opt.hour, "aria-label": "Time of day", oninput: (e) => { opt.hour = +e.target.value % 24; e.target.style.setProperty("--v", e.target.value / 24 * 100 + "%"); t.textContent = clock(opt.hour); three?.change({ hour: opt.hour }); }, onchange: save }); r.style.setProperty("--v", opt.hour / 24 * 100 + "%"); fill(sun, icon("sun"), r, t);
   }
   const options = (e) => menu(e, ["How far 3D reaches", ...[[4, "Near, for slower PCs"], [7, "Normal"], [11, "Far, for fast PCs"]].map(([n, t]) => [t, opt.reach === n ? "tick" : "next", () => { opt.reach = n; save(); three?.change({ reach: n }); }]), null, [opt.shadows ? "Turn shadows off" : "Turn shadows on", "sun", () => { opt.shadows = !opt.shadows; save(); three?.change({ shadows: opt.shadows }); }], mode === "3d" && three.dressed && [opt.skins !== false ? "Use Kiln's plain look" : "Use Minecraft's textures", "photo", () => { opt.skins = opt.skins === false; save(); three.change({ skins: opt.skins }); }], mode === "3d" && [opt.grid ? "Hide chunk borders" : "Show chunk borders", "map", () => { opt.grid = opt.grid ? 0 : 1; save(); three.change({ grid: opt.grid }); }], [opt.names ? "Hide places" : "Show places", "pin", () => { opt.names = !opt.names; save(); wake(); three?.wake(); }]]);
@@ -243,7 +248,7 @@ export function tabMap() {
   const paintAgain = new MutationObserver(() => { colours(); wake(); }); paintAgain.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   let beat = 0; const timer = setInterval(async () => {
     if (!on()) { clearInterval(timer); eyes.disconnect(); paintAgain.disconnect(); document.removeEventListener("pointerlockchange", landed); if (world) seats.set(id + world.key, mode === "3d" && three ? { x: three.goal.x, z: three.goal.z, s: 2 } : { ...view }); ui.body.parentElement?.classList.remove("mapwide"); three?.end(); for (const m of tiles.values()) m.pic?.close(); tiles.clear(); call("map_rest").catch(() => {}); return; }
-    if (document.hidden) return; beat++; const busyNow = now()?.phase === "running" && now().players.length;
+    if (document.hidden && !data?.growing) return; beat++; const busyNow = now()?.phase === "running" && now().players.length;
     if (busyNow) invoke("map_ask").catch(() => {}); if (busyNow || data?.growing || beat % 5 === 0) refresh().catch(() => {});
   }, 2000);
   root.classList.add("busy"); if (now()?.phase === "running") invoke("map_ask").catch(() => {});

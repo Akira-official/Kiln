@@ -2,12 +2,15 @@
 //! It only ever reads a world. What it works out is kept in `maps`, so the next look is quick.
 use crate::{blocks::{self, mat, Tint}, run::Engine, store::{check_id, now, prop}, world::{unpack, Cells, Chunk, Region, Tag, KNOWN}, Res, Say};
 use serde_json::{json, Value};
-use std::{collections::{HashMap, VecDeque}, fs, io::{Read, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{Duration, Instant, UNIX_EPOCH}};
+use std::{collections::{HashMap, VecDeque}, fs, io::{Read, Write}, path::{Path, PathBuf}, sync::{atomic::{AtomicU32, Ordering::SeqCst}, Arc, Mutex, RwLock}, time::{Duration, Instant, UNIX_EPOCH}};
 
 const EDGE: usize = 512;
 const NONE: i16 = i16::MIN;
 type Spot = (String, [f64; 3], Instant);
 type Shelf = VecDeque<((PathBuf, i32, i32), u32, Option<Arc<Chunk>>)>;
+/// Held while a world is read or drawn, and alone while everything known about blocks is let go. Chunks from before are then worthless.
+static INSIDE: RwLock<()> = RwLock::new(());
+static AGE: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Default)]
 pub struct Maps {
@@ -24,7 +27,7 @@ pub struct Maps {
 
 /// Land being made around the start. `undo` lets go of the part being worked on.
 #[derive(Default)]
-struct Grow { world: String, done: usize, free: Option<bool>, undo: String }
+struct Grow { world: String, done: usize, of: usize, free: Option<bool>, undo: String, stop: bool, seen: Option<Instant> }
 
 // ---- which worlds a server has ---------------------------------------------------
 
@@ -88,9 +91,10 @@ pub fn view(e: &Engine, id: &str) -> Res<Value> {
     e.store.get(id)?;
     let dir = e.store.dir(id);
     let w = dir.join(level(&dir));
+    if let Some(g) = e.maps.growing.lock().unwrap().get_mut(id) { g.seen = Some(Instant::now()) }
     let list: Vec<Value> = dims(&dir).iter().map(|d| json!({ "key": d.key, "name": d.name, "roof": d.roof, "dark": d.dark, "regions": regions(&d.region) })).collect();
     let spawn = start(&w).map(|p| json!(p));
-    Ok(json!({ "worlds": list, "spawn": spawn, "players": players(e, id, &dir, &w), "growing": e.maps.growing.lock().unwrap().get(id).map(|g| json!({ "world": g.world, "done": g.done, "of": 1024 })) }))
+    Ok(json!({ "worlds": list, "spawn": spawn, "players": players(e, id, &dir, &w), "growing": e.maps.growing.lock().unwrap().get(id).map(|g| json!({ "world": g.world, "done": g.done, "of": g.of, "stopping": g.stop })) }))
 }
 fn online(e: &Engine, id: &str) -> Vec<Value> { e.store.get(id).ok().and_then(|s| e.view(&s)["players"].as_array().cloned()).unwrap_or_default() }
 fn players(e: &Engine, id: &str, dir: &Path, w: &Path) -> Vec<Value> {
@@ -140,18 +144,26 @@ fn save(e: &Engine, id: &str) -> Res<()> {
     e.send(id, "save-all")
 }
 
-/// Has Minecraft make the 32 by 32 chunks around the start, a quarter at a time, by holding them loaded until they are on the disk.
-pub fn grow(e: &Arc<Engine>, id: &str, world: &str) -> Res<()> {
+/// Squares of 16 by 16 chunks around a corner point, nearest ring first. Ring r holds 8r - 4 of them.
+fn ring(r: i32) -> Vec<(i32, i32)> { (-r..r).flat_map(|z| (-r..r).map(move |x| (x, z))).filter(|(x, z)| r == 1 || *x == -r || *x == r - 1 || *z == -r || *z == r - 1).collect() }
+const ROOM: u64 = 5 << 30;
+
+/// Has Minecraft make land around the start, or around a place, a square of 16 by 16 chunks at a time, by holding it loaded until it is on the disk.
+/// `rings` is how far to go: 1 makes 512 blocks across, 2 makes 1024. With 0 it goes on for as long as somebody has the map open.
+pub fn grow(e: &Arc<Engine>, id: &str, world: &str, place: Option<[i32; 2]>, rings: u32) -> Res<()> {
+    if rings > 8 { return Err("That is too much at once.".into()) }
     if e.phase(id) != crate::run::Phase::Running { return Err("Start the server first.".into()) }
     let d = dim(e, id, world)?;
     if world.starts_with("folder:") || !world.contains(':') || !world.bytes().all(|b| b.is_ascii_alphanumeric() || b":_-./".contains(&b)) { return Err("Minecraft can only do this in its own worlds.".into()) }
     let dir = e.store.dir(id);
-    let at = if world == "minecraft:overworld" { start(&dir.join(level(&dir))).unwrap_or_default() } else { [0; 3] };
-    if at[0].abs() > 29_000_000 || at[2].abs() > 29_000_000 { return Err("This world starts too close to its edge.".into()) }
+    let at = if let Some([x, z]) = place { [x as i64, 0, z as i64] } else if world == "minecraft:overworld" { start(&dir.join(level(&dir))).unwrap_or_default() } else { [0; 3] };
+    if at[0].abs() > 29_000_000 || at[2].abs() > 29_000_000 { return Err("That is too close to the edge of the world.".into()) }
+    if crate::run::free_disk(&dir) < ROOM { return Err("There is less than 5 GB free on this drive, so Kiln will not make more land.".into()) }
+    let of = (rings as usize * 2).pow(2) * 256;
     {
         let mut g = e.maps.growing.lock().unwrap();
         if g.contains_key(id) { return Err("It is already making land.".into()) }
-        g.insert(id.into(), Grow { world: world.into(), ..Default::default() });
+        g.insert(id.into(), Grow { world: world.into(), of, seen: Some(Instant::now()), ..Default::default() });
     }
     let end = |x: &str| -> Res<()> { e.maps.growing.lock().unwrap().remove(id); Err(x.into()) };
     // Places somebody chose to keep loaded must stay so, and letting go of ours could undo them.
@@ -169,9 +181,14 @@ pub fn grow(e: &Arc<Engine>, id: &str, world: &str) -> Res<()> {
         let (cx, cz) = ((at[0] >> 4) as i32, (at[2] >> 4) as i32);
         let note = e.store.home.join("maps").join(&id).join("letgo.txt");
         let up = || e.phase(&id) == crate::run::Phase::Running;
-        for (n, (x, z)) in [(cx - 16, cz - 16), (cx, cz - 16), (cx - 16, cz), (cx, cz)].into_iter().enumerate() {
+        // Asked to stop, or endless with nobody looking at the map any more.
+        let enough = || e.maps.growing.lock().unwrap().get(&id).is_none_or(|g| g.stop || (rings == 0 && g.seen.is_some_and(|s| s.elapsed() > Duration::from_secs(90))));
+        // Endless still has an end: a square of 32,000 blocks.
+        for (n, (x, z)) in (1..=if rings == 0 { 63 } else { rings as i32 }).flat_map(ring).map(|(x, z)| (cx + x * 16, cz + z * 16)).enumerate() {
+            if enough() || !up() || crate::run::free_disk(&d.region) < ROOM { break }
             let mut left: Vec<(i32, i32)> = (0..256).map(|i| (x + i % 16, z + i / 16)).collect();
             let look = |left: &mut Vec<(i32, i32)>| {
+                let _in = INSIDE.read().unwrap_or_else(|p| p.into_inner());
                 let mut open: HashMap<(i32, i32), Option<Region>> = HashMap::new();
                 left.retain(|(x, z)| open.entry((x >> 5, z >> 5)).or_insert_with(|| Region::open(&d.region, x >> 5, z >> 5)).as_mut().and_then(|r| r.chunk(((z & 31) * 32 + (x & 31)) as usize)).is_none());
                 if let Some(g) = e.maps.growing.lock().unwrap().get_mut(&id) { g.done = n * 256 + 256 - left.len() }
@@ -186,6 +203,7 @@ pub fn grow(e: &Arc<Engine>, id: &str, world: &str) -> Res<()> {
             if let Some(g) = e.maps.growing.lock().unwrap().get_mut(&id) { g.undo = undo.clone() }
             if e.send(&id, &format!("execute in {world} run forceload add {area}")).is_err() { break }
             let from = Instant::now();
+            let before = left.len();
             while up() && !left.is_empty() && from.elapsed() < Duration::from_secs(150) {
                 std::thread::sleep(Duration::from_millis(if cfg!(debug_assertions) { 300 } else { 2500 }));
                 let _ = save(&e, &id);
@@ -194,6 +212,8 @@ pub fn grow(e: &Arc<Engine>, id: &str, world: &str) -> Res<()> {
             if !up() { break }
             if e.send(&id, &undo).is_ok() { let _ = fs::remove_file(&note); }
             if let Some(g) = e.maps.growing.lock().unwrap().get_mut(&id) { g.undo.clear() }
+            // Nothing at all came of it, such as past a world's edge. The next square would only be the same.
+            if left.len() == before { break }
         }
         // Its last answers are still on their way to the console.
         std::thread::sleep(Duration::from_millis(400));
@@ -202,6 +222,8 @@ pub fn grow(e: &Arc<Engine>, id: &str, world: &str) -> Res<()> {
     });
     Ok(())
 }
+/// Makes no more land after the square being worked on is let go.
+pub fn halt(e: &Engine, id: &str) { if let Some(g) = e.maps.growing.lock().unwrap().get_mut(id) { g.stop = true } }
 /// Before a server stops: areas held for the map must not stay loaded next time.
 pub fn let_go(e: &Engine, id: &str) {
     let undo = e.maps.growing.lock().unwrap().get(id).map(|g| g.undo.clone()).unwrap_or_default();
@@ -407,11 +429,13 @@ fn paint(t: &Top, step: usize, lit: bool) -> Vec<u8> {
     o
 }
 pub fn tile(e: &Engine, id: &str, key: &str, x: i32, z: i32, step: usize) -> Res<Vec<u8>> {
+    let _in = INSIDE.read().unwrap_or_else(|p| p.into_inner());
     if ![1, 4, 16].contains(&step) { return Err("Unknown size.".into()) }
     Ok(paint(&*top(e, id, &dim(e, id, key)?, x, z)?, step, true))
 }
 /// The land far away in the 3D view: 128 by 128 colours, then as many heights.
 pub fn far(e: &Engine, id: &str, key: &str, x: i32, z: i32) -> Res<Vec<u8>> {
+    let _in = INSIDE.read().unwrap_or_else(|p| p.into_inner());
     let t = top(e, id, &dim(e, id, key)?, x, z)?;
     let mut o = paint(&t, 4, false);
     for z in 0..128 { for x in 0..128 {
@@ -429,7 +453,8 @@ fn chunk(e: &Engine, d: &Dim, open: &mut Option<((i32, i32), Option<Region>)>, x
     if open.as_ref().is_none_or(|o| o.0 != at) { *open = Some((at, Region::open(&d.region, at.0, at.1))) }
     let r = open.as_mut()?.1.as_mut()?;
     let i = ((z & 31) * 32 + (x & 31)) as usize;
-    let st = r.stamp(i);
+    // A chunk read before the last clearing out does not count.
+    let st = r.stamp(i).wrapping_add(AGE.load(SeqCst).wrapping_mul(0x9e37_79b9));
     let key = (d.region.clone(), x, z);
     { let mut s = e.maps.shelf.lock().unwrap(); if let Some(p) = s.iter().position(|c| c.0 == key && c.1 == st) { let c = s.remove(p).unwrap(); let out = c.2.clone(); s.push_back(c); return out } }
     let c = r.chunk(i).map(Arc::new);
@@ -441,6 +466,7 @@ fn chunk(e: &Engine, d: &Dim, open: &mut Option<((i32, i32), Option<Region>)>, x
 }
 /// What is at one spot, seen from above.
 pub fn spot(e: &Engine, id: &str, key: &str, x: i32, z: i32) -> Res<Value> {
+    let _in = INSIDE.read().unwrap_or_else(|p| p.into_inner());
     let d = dim(e, id, key)?;
     let Some(c) = chunk(e, &d, &mut None, x >> 4, z >> 4) else { return Ok(Value::Null) };
     let (known, i) = (KNOWN.read().unwrap(), ((z & 15) << 4 | (x & 15)) as usize);
@@ -453,7 +479,15 @@ pub fn spot(e: &Engine, id: &str, key: &str, x: i32, z: i32) -> Res<Value> {
     Ok(Value::Null)
 }
 /// Forget what is only needed while someone looks at a map.
-pub fn rest(e: &Engine) { e.maps.shelf.lock().unwrap().clear(); e.maps.tops.lock().unwrap().clear(); e.maps.spots.lock().unwrap().clear() }
+pub fn rest(e: &Engine) {
+    e.maps.shelf.lock().unwrap().clear(); e.maps.tops.lock().unwrap().clear(); e.maps.spots.lock().unwrap().clear();
+    // Blocks and pictures go too, unless something is still being drawn. Then the next map to close takes them along.
+    if let Ok(_alone) = INSIDE.try_write() {
+        crate::world::forget_blocks();
+        crate::paint::drop_all();
+        AGE.fetch_add(1, SeqCst);
+    }
+}
 /// Kept pictures of servers that are gone.
 pub fn forget(e: &Engine, id: &str) {
     if check_id(id).is_err() { return }
@@ -486,6 +520,7 @@ const SIDES: [([i32; 3], [i32; 3], [i32; 3]); 6] = [([1, 0, 0], [0, 0, -1], [0, 
 /// The visible sides of a 32 by 32 patch, 16 bytes each, or 32 for slanted ones. Only what daylight can reach is drawn, which leaves out
 /// the caves under everyone's feet and keeps the rest true to the block.
 pub fn patch(e: &Engine, id: &str, key: &str, px: i32, pz: i32) -> Res<Vec<u8>> {
+    let _in = INSIDE.read().unwrap_or_else(|p| p.into_inner());
     if px.abs() > 1_000_000 || pz.abs() > 1_000_000 { return Err("Too far away.".into()) }
     let d = dim(e, id, key)?;
     quietly();

@@ -85,6 +85,10 @@ fn worlds_are_drawn_wherever_minecraft_keeps_them() {
     let first = map::tile(&e, "old-1", OVER, 0, 0, 4).unwrap();
     map::rest(&e);
     assert!(home("draw").join("maps/old-1").is_dir() && first == map::tile(&e, "old-1", OVER, 0, 0, 4).unwrap());
+    // Closing the map lets everything go, and opening it again shows the same, also while another is being read.
+    let shape = map::patch(&e, "old-1", OVER, 0, 0).unwrap();
+    std::thread::scope(|s| { for _ in 0..3 { s.spawn(|| for _ in 0..40 { assert!(map::patch(&e, "old-1", OVER, 0, 0).unwrap().len() == shape.len()) }); } s.spawn(|| for _ in 0..60 { map::rest(&e); sleep(Duration::from_millis(1)) }); });
+    map::rest(&e); assert!(shape == map::patch(&e, "old-1", OVER, 0, 0).unwrap());
     // Nothing outside the world can be asked for, and nothing breaks at the edges.
     assert!(map::tile(&e, "../old-1", OVER, 0, 0, 1).is_err() && map::tile(&e, "old-1", "../../secret", 0, 0, 1).is_err());
     assert!(map::tile(&e, "old-1", OVER, 0, 0, 3).is_err());
@@ -283,16 +287,26 @@ fn land_is_made_around_the_start() {
     let c = newest("minecraft:full"); let (mut head, mut body) = (vec![0u8; 8192], vec![]);
     for i in 0..1024usize { let (at, n) = (body.len() / 4096 + 2, (c.len() + 5).div_ceil(4096)); head[i * 4..i * 4 + 4].copy_from_slice(&((at as u32) << 8 | n as u32).to_be_bytes()); head[4096 + i * 4..4100 + i * 4].copy_from_slice(&9u32.to_be_bytes()); body.extend((c.len() as u32 + 1).to_be_bytes()); body.push(3); body.extend(&c); body.resize(body.len().div_ceil(4096) * 4096, 0) }
     head.extend(body); fs::write(d.join("grown.mca"), head).unwrap(); saved(&d.join("world/region"), &c, 2);
-    assert!(map::grow(&e, "g-1", OVER).is_err(), "not while it is off");
+    assert!(map::grow(&e, "g-1", OVER, None, 1).is_err(), "not while it is off");
     let up = || { e.start("g-1").unwrap(); let t = Instant::now(); while e.phase("g-1") != Phase::Running { assert!(t.elapsed().as_secs() < 15); sleep(Duration::from_millis(20)) } };
     let off = || { e.stop("g-1").unwrap(); let t = Instant::now(); while e.phase("g-1").is_up() { assert!(t.elapsed().as_secs() < 15); sleep(Duration::from_millis(20)) } };
     // Somebody keeps a place loaded: hands off.
-    fs::write(d.join("held.txt"), "").unwrap(); up(); assert!(map::grow(&e, "g-1", OVER).unwrap_err().contains("already keeps")); fs::remove_file(d.join("held.txt")).unwrap();
-    map::grow(&e, "g-1", OVER).unwrap(); assert!(map::grow(&e, "g-1", OVER).is_err(), "once at a time");
+    fs::write(d.join("held.txt"), "").unwrap(); up(); assert!(map::grow(&e, "g-1", OVER, None, 1).unwrap_err().contains("already keeps")); fs::remove_file(d.join("held.txt")).unwrap();
+    map::grow(&e, "g-1", OVER, None, 1).unwrap(); assert!(map::grow(&e, "g-1", OVER, None, 1).is_err(), "once at a time");
     let t = Instant::now(); while !map::view(&e, "g-1").unwrap()["growing"].is_null() { assert!(t.elapsed().as_secs() < 30); sleep(Duration::from_millis(50)) }
     let log = e.log("g-1"); let n = |w: &str| log.iter().filter(|l| l.contains(w)).count();
     assert_eq!((n("forceload add"), n("forceload remove"), n("force load")), (4, 4, 0), "all let go again, quietly");
     for (x, z) in [(-1, -1), (0, -1), (-1, 0), (0, 0)] { assert!(map::tile(&e, "g-1", OVER, x, z, 1).unwrap()[3] == 255) }
+    // Further out it goes on ring by ring, leaving out what is there, and stops when told to.
+    let done = || { let t = Instant::now(); while !map::view(&e, "g-1").unwrap()["growing"].is_null() { assert!(t.elapsed().as_secs() < 30); sleep(Duration::from_millis(50)) } };
+    map::grow(&e, "g-1", OVER, None, 2).unwrap(); done();
+    assert!(map::tile(&e, "g-1", OVER, 0, 0, 1).unwrap()[3] == 255);
+    map::grow(&e, "g-1", OVER, Some([5120, -5120]), 1).unwrap(); done(); assert!(map::tile(&e, "g-1", OVER, 9, -10, 1).unwrap()[3] == 255, "around a chosen place");
+    map::grow(&e, "g-1", OVER, Some([0, 0]), 0).unwrap();
+    let far = |n: i32| map::view(&e, "g-1").unwrap()["worlds"][0]["regions"].as_array().unwrap().iter().filter(|r| (-n..n).contains(&(r[0].as_i64().unwrap() as i32)) && (-n..n).contains(&(r[1].as_i64().unwrap() as i32))).count();
+    let t = Instant::now(); while far(2) < 16 { assert!(t.elapsed().as_secs() < 40, "endless keeps going"); sleep(Duration::from_millis(50)) }
+    map::halt(&e, "g-1"); done(); let n = far(9); sleep(Duration::from_millis(900)); assert_eq!(far(9), n, "and stops");
+    let log = e.log("g-1"); let n = |w: &str| log.iter().filter(|l| l.contains(w)).count(); assert_eq!(n("forceload add"), n("forceload remove"), "nothing is left held");
     // A crash halfway is put right at the next start.
     off(); let f = home("grow").join("maps/g-1/letgo.txt"); assert!(!f.exists()); fs::write(&f, "execute in minecraft:overworld run forceload remove 0 0 255 255").unwrap();
     up(); let t = Instant::now(); while f.exists() { assert!(t.elapsed().as_secs() < 10); sleep(Duration::from_millis(20)) } off();
