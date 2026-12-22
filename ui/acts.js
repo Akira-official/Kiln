@@ -2,6 +2,7 @@
 import { S, go, isUp, kindOf, now, put, reloadServers, start } from "./app.js";
 import { $, ask, busy, call, copy, fill, h, icon, listen, menu, oops, toast, undone } from "./kit.js";
 import { look, setLook } from "./look.js";
+import { reportProblem } from "./report.js";
 import { TABS, here, pickTab } from "./tabs.js";
 
 const lan = (s) => `${S.about.lanIp || "localhost"}:${s.port}`;
@@ -38,11 +39,12 @@ function everything() {
     const near = s === first ? 3 : 0;
     add(s.name, `pic:${s.id}`, () => go("server", s.id), "Open", "open server go", 4 + near);
     for (const x of acts(s)) if (x && !x[3]?.off) add(`${x[0]}`, x[1], x[2], s.name, { Start: "run launch on", Stop: "off shut", "Back up now": "backup save copy" }[x[0]] || "", 2 + near);
-    for (const [k, t] of TABS(s)) add(t, { console: "term", players: "people", files: "folder", settings: "gear", backups: "box", network: "link" }[k] || "next", tab(s, k), s.name, `${k} open go`, near);
+    for (const [k, t] of TABS(s)) add(t, { console: "term", players: "people", map: "map", files: "folder", settings: "gear", backups: "box", network: "link" }[k] || "next", tab(s, k), s.name, `${k} open go ${k === "map" ? "world 3d" : ""}`, near);
   }
   add("New server", "plus", () => go("make"), "Ctrl N", "create make add", 3);
   for (const [p, i, t, m] of [["home", "home", "All servers", "home"], ["join", "link", "Join with a link", "friend paste"], ["people", "people", "Friends", "roles share"], ["phone", "phone", "Phone control", "mobile remote qr"], ["cloud", "cloud", "Cloud backups", "google drive backup"], ["settings", "gear", "Kiln settings", "options preferences"]]) add(t, i, () => go(p), "", m, 1);
   for (const [t, w] of [["light", "Light theme"], ["dark", "Dark theme"], ["black", "Black theme"], ["system", "Theme that matches Windows"]]) if (look.theme !== t) add(w, "look", () => setLook({ theme: t }), "Look", "mode color colour appearance", -1);
+  add("Report a problem", "flag", () => reportProblem(), "", "bug help broken issue github", 1);
   add("Colours, text size and motion", "look", settings("#look"), "Look", "accent appearance font compact theme"); add("Look for updates", "down", settings("#updates"), "", "version new");
   return out;
 }

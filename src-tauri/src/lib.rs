@@ -3,6 +3,7 @@
 pub mod addons;
 pub mod backup;
 pub mod bin;
+pub mod blocks;
 pub mod catalog;
 pub mod crossplay;
 pub mod discord;
@@ -13,15 +14,19 @@ pub mod files;
 pub mod install;
 pub mod launch;
 pub mod leftover;
+pub mod map;
+pub mod paint;
 pub mod people;
 pub mod phone;
 pub mod play;
+pub mod report;
 pub mod run;
 pub mod sources;
 pub mod store;
 pub mod tasks;
 pub mod tunnel;
 pub mod update;
+pub mod world;
 
 pub type Res<T> = Result<T, String>;
 

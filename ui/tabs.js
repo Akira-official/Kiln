@@ -5,14 +5,15 @@ import { cloudBits } from "./cloud.js";
 import { tabConsole } from "./console.js";
 import { packCard } from "./people.js";
 import { face, ago, $, ask, busy, call, choose, copy, fill, flip, h, icon, memorySlider, menu, oops, plural, prompt, sheet, size, toast, undone, when } from "./kit.js";
+import { tabMap } from "./map.js";
 import { linkState, ownAddress } from "./extras.js";
 import { block, follow, picture2, versionPicker } from "./make.js";
 
 export const TABS = (s) => {
   const k = kindOf(s), a = k.addons || [];
-  return [["console", "Console"], ["players", "Players"], a.length && ["addons", a.length > 1 ? "Plugins and mods" : a[0].what === "mod" ? "Mods" : "Plugins"], ["files", "Files"], k.props && ["game", "Game"], ["network", "Network"], ["tasks", "Schedules"], ["discord", "Discord"], ["backups", "Backups"], ["settings", "Settings"]].filter(Boolean);
+  return [["console", "Console"], ["players", "Players"], k.family === "java" && ["map", "Map"], a.length && ["addons", a.length > 1 ? "Plugins and mods" : a[0].what === "mod" ? "Mods" : "Plugins"], ["files", "Files"], k.props && ["game", "Game"], ["network", "Network"], ["tasks", "Schedules"], ["discord", "Discord"], ["backups", "Backups"], ["settings", "Settings"]].filter(Boolean);
 };
-const DRAW = { console: () => tabConsole({ still, lan, copyBtn, linkLine }), players: tabPlayers, addons: tabAddons, files: tabFiles, game: tabGame, network: tabNetwork, tasks: tabTasks, discord: tabDiscord, backups: tabBackups, settings: tabSettings };
+const DRAW = { console: () => tabConsole({ still, lan, copyBtn, linkLine }), players: tabPlayers, map: tabMap, addons: tabAddons, files: tabFiles, game: tabGame, network: tabNetwork, tasks: tabTasks, discord: tabDiscord, backups: tabBackups, settings: tabSettings };
 export function drawTab() { ui.gauges = ui.reload = ui.update = null; ui.body.className = ""; ui.body.style.height = ""; DRAW[S.tab](); }
 /** The server changed: refresh only what shows it, never what is being typed. */
 export function onServer(s) { ui.update?.(s); }

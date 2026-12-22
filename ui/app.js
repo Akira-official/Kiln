@@ -9,6 +9,7 @@ import { drawDoctor } from "./doctor.js";
 import { drawPeople, loadPeople, peopleWaiting } from "./people.js";
 import { drawPhone, loadUpdate, showUpdate, updateCard, updateWaiting } from "./extras.js";
 import { addLines } from "./console.js";
+import { reportProblem } from "./report.js";
 import { TABS, drawTab, onServer } from "./tabs.js";
 
 export const S = { servers: [], kinds: {}, about: {}, page: "home", open: null, tab: "console", graph: {}, span: 300 };
@@ -147,7 +148,7 @@ function drawServer() {
   const box = h("div", { className: "server" }, ui.hero, bar, ui.doc, ui.guide, ui.body);
   tint(box, ui.pict, s.cover === "own" ? "own" : ui.pict.getAttribute("src"));
   ui.hero.oncontextmenu = (e) => serverMenu(e, now());
-  const show = () => { box.classList.toggle("fit", S.tab === "console" || S.tab === "files"); $("#main").scrollTop = 0; drawTab(); };
+  const show = () => { box.classList.toggle("fit", ["console", "files", "map"].includes(S.tab)); $("#main").scrollTop = 0; drawTab(); };
   fill($("#main"), box); $("[aria-selected=true]", bar).prepend(h("i", { className: "glider" }));
   drawHero(); show(); measure();
   S.timer = setInterval(measure, 2000);
@@ -194,7 +195,8 @@ async function drawSettings() {
     part("about", null, h("section", { className: "card stack" }, h("h2", {}, "About Kiln"),
       h("p", { className: "soft" }, "Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft. The pictures in Kiln were made for it, some of them with AI, and contain nothing from the game."),
       h("p", { className: "soft" }, "Kiln does not track you and shows no ads. It goes online to list and download what you ask for, to keep Java safe, to look for its own updates unless you turn that off, and for the links, Discord posts and Google Drive backups you turn on."),
-      h("p", { className: "soft" }, "Kiln is open source under the Apache License 2.0 and is made by Akira-official. Questions and problems: ", h("button", { className: "link", onclick: () => call("open_link", { which: "issues" }).catch(oops) }, "github.com/Akira-official/Kiln"), "."),
+      h("p", { className: "soft" }, "Kiln is open source under the Apache License 2.0 and is made by Akira-official: ", h("button", { className: "link", onclick: () => call("open_link", { which: "issues" }).catch(oops) }, "github.com/Akira-official/Kiln"), "."),
+      h("div", { className: "row" }, h("button", { className: "btn", onclick: () => reportProblem("") }, icon("flag"), "Report a problem")),
       h("p", { className: "soft" }, "Links follow the design of ", h("button", { className: "link", onclick: () => call("open_link", { which: "tunnelcraft" }).catch(oops) }, "TunnelCraft"), " (Apache License 2.0) and travel through Cloudflare. Type is Hanken Grotesk and JetBrains Mono (SIL Open Font License).")))))));
   $("[aria-current=true]", side).prepend(h("i", { className: "glider" }));
 }

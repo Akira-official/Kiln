@@ -18,9 +18,18 @@ Free, open source, no ads, no tracking and no account.
 
 ## Why Kiln
 
-- **Small.** The installer is under 5 MB. With the window closed, Kiln itself uses about 7 MB of memory, so the rest is left for your server.
+- **Small.** The installer is about 5 MB. With the window closed, Kiln itself uses about 7 MB of memory, so the rest is left for your server.
 - **Easy.** Pick a type, give it a name, press Create. Kiln gets the server and the right Java for it.
 - **Yours.** Servers are ordinary folders on your PC. Nothing is locked in, and deleted servers go to the Recycle Bin.
+
+## See your world
+
+![A village in Kiln's 3D world map, with players on it](docs/images/map3d.webp)
+
+Every Java server has a **Map** tab. See the world from above with your players on it, then zoom in and it becomes 3D, with real sunlight, shadows and water. It works with the server on or off and needs no plugin or mod.
+
+- Follow a player, fly through the world, change the time of day, mark places and save pictures.
+- If Minecraft: Java Edition is installed on the PC, the 3D view uses its textures. If not, Kiln draws its own. Kiln includes no Minecraft textures. The picture above uses stand-in ones made for this page.
 
 ## What it does
 
@@ -34,6 +43,7 @@ Free, open source, no ads, no tracking and no account.
 | **Friends and roles** | Friends start and look after your servers from their phones. Choose what each one can do, on which servers, and see who did what. |
 | **Phone control** | Scan a code to start, stop and use the console from anywhere. There is no app to install. |
 | **Discord posts** | Joins, crashes, online and offline, and the join link, in a channel you choose. |
+| **World map** | Your world from above and in 3D, with players on it and no plugin needed. |
 | **Crash doctor** | Says why a server crashed in plain words, and fixes common causes with one click. Every fix can be undone, and logs stay on your PC. |
 | **Plugins and mods** | Search Modrinth and install what fits your version. |
 | **Backups and schedules** | Back up, restart or run commands on a timer. Restoring saves the current world first. |
@@ -43,6 +53,7 @@ Free, open source, no ads, no tracking and no account.
 
 <table>
 <tr><td width="50%"><img src="docs/images/create.webp" alt="Choosing a server type"><br><b>Everything on one page</b></td><td width="50%"><img src="docs/images/servers.webp" alt="The list of servers"><br><b>All your servers at a glance</b></td></tr>
+<tr><td><img src="docs/images/map.webp" alt="The world map from above, with players"><br><b>Your world from above</b></td><td><img src="docs/images/friends.webp" alt="The Friends page"><br><b>Friends with roles</b></td></tr>
 <tr><td><img src="docs/images/network.webp" alt="Network settings"><br><b>Every way in, in one place</b></td><td><img src="docs/images/plugins.webp" alt="Searching for plugins"><br><b>Plugins that fit your version</b></td></tr>
 <tr><td><img src="docs/images/cloud.webp" alt="Copies of servers in Google Drive"><br><b>Copies in your own Google Drive</b></td><td><img src="docs/images/light.webp" alt="Kiln in its light theme"><br><b>Light, dark or black</b></td></tr>
 </table>

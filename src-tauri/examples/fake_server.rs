@@ -26,6 +26,8 @@ fn main() {
             "save-off" => say("Automatic saving is now disabled"),
             "save-on" => say("Automatic saving is now enabled"),
             c if c.starts_with("test ") => say(&c[5..]),
+            "execute as @a run data get entity @s Dimension" => say("Steve has the following entity data: \"minecraft:overworld\""),
+            "execute as @a run data get entity @s Pos" => say("Steve has the following entity data: [12.5d, 64.0d, -7.25d]"),
             c => println!("[12:00:00] [Server thread/INFO]: Unknown or incomplete command, see below for error: {c}"),
         }
     }

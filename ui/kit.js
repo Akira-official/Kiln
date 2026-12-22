@@ -22,6 +22,8 @@ const real = (kids) => kids.flat(9).filter((x) => x != null && x !== false);
 export const fill = (el, ...kids) => (el.replaceChildren(...real(kids)), el);
 
 const ICONS = {
+  map: "M4 6.5l5-2 6 2.5 5-2v12.5l-5 2-6-2.500-5 2zM9 4.500v12.500M15 7v12.500", pin: "M12 20.5s6.500-5.700 6.500-10.500a6.500 6.500 0 0 0-13 0c0 4.800 6.500 10.500 6.500 10.500M12 12.300a2.300 2.300 0 1 0 0-4.600 2.300 2.300 0 0 0 0 4.600", minus: "M5 12h14", grow: "M4.500 9.500v-5h5M19.500 9.500v-5h-5M4.500 14.500v5h5M19.500 14.500v5h-5", photo: "M4 7.500h4l1.500-2.500h5L16 7.500h4v11H4zM12 16a3.200 3.200 0 1 0 0-6.400 3.200 3.200 0 0 0 0 6.400", sun: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8M12 2.500v2.500M12 19v2.500M2.500 12h2.500M19 12h2.500M5.300 5.300l1.800 1.800M16.900 16.900l1.800 1.800M18.700 5.300l-1.800 1.800M7.100 16.900l-1.800 1.800", flag: "M6 21V4.500M6 5h11.500l-2.500 4 2.500 4H6",
+  fly: "M3.5 11.5L20.500 4 14 20.500l-3-6.500zM11 14l9.500-10",
   home: "M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z", plus: "M12 5v14M5 12h14", link: "M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1",
   gear: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5", play: "M8 5.5v13l10.5-6.5z", stop: "M7 7h10v10H7z", redo: "M19 12a7 7 0 1 1-2.2-5.1M19 4v4h-4", copy: "M9 9h10v10H9zM15 9V5H5v10h4", folder: "M3.5 18.5v-13h6l2 2.5h9v10.5z",
   people: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14.4c2.100.8 3.5 2.9 3.5 5.6", phone: "M7.5 3h9v18h-9zM11 18h2", spark: "M12 4v5M12 15v5M4 12h5M15 12h5",
@@ -53,7 +55,11 @@ export function toast(text, bad, act) {
 }
 export const undone = (text, back) => toast(text, false, ["Undo", back]);
 document.addEventListener("keydown", (e) => { if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "z" && lastUndo && !e.target.closest("input, textarea")) { e.preventDefault(); lastUndo(); } });
-export const oops = (e) => toast(e?.message || e, true);
+/** What went wrong lately, for a problem report. It stays in this window. */
+export const faults = [];
+const fault = (t) => { if (faults.push(String(t)) > 20) faults.shift(); };
+addEventListener("error", (e) => fault(`${e.message} at ${String(e.filename).split("/").pop()}:${e.lineno}`)); addEventListener("unhandledrejection", (e) => fault(e.reason?.stack || e.reason));
+export const oops = (e) => { fault(e?.stack || e); toast(e?.message || e, true); };
 export const copy = async (text, said) => { try { await navigator.clipboard.writeText(text); toast(said); } catch { oops("Could not copy. Select the text and press Ctrl+C."); } };
 
 /** Run a job with its button switched off, and show any error. Gives undefined when it failed. */
@@ -134,7 +140,8 @@ export function menu(e, items) {
     if (k.key === "Escape" || k.key === "Tab") { k.preventDefault(); close(); } else if (k.key === "ArrowDown") all[(i + 1) % all.length].focus(); else if (k.key === "ArrowUp") all[(i - 1 + all.length) % all.length].focus(); else return;
     k.preventDefault(); k.stopPropagation();
   } }, real(items.map((x) => (x === null ? h("hr") : typeof x === "string" ? h("div", { className: "title cut" }, x) : x && h("button", { role: "menuitem", className: x[3]?.bad ? "bad" : "", disabled: !!x[3]?.off, onclick: () => { close(); Promise.resolve(x[2]()).catch(oops); } }, icon(x[1]), x[0]))).map((x) => x || false)));
-  const stop = (k) => { if (!m.contains(k.target)) close(); }, ends = [[document, "pointerdown"], [window, "blur"], [document, "wheel"], [window, "resize"]];
+  // Moving focus into the menu blurs what had it before: only the whole window losing focus counts.
+  const stop = (k) => { if (k.type === "blur" ? k.target === window : !m.contains(k.target)) close(); }, ends = [[document, "pointerdown"], [window, "blur"], [document, "wheel"], [window, "resize"]];
   document.body.append(m);
   const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : (() => { const r = e.target.getBoundingClientRect(); return { x: r.x + 20, y: r.y + 20 }; })();
   const right = at.x + m.offsetWidth > innerWidth - 6, up = at.y + m.offsetHeight > innerHeight - 6;

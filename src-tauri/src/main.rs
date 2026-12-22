@@ -124,6 +124,43 @@ fn look(app: AppHandle, e: E, to: Look) -> bool {
     app.get_webview_window("main").is_some_and(|w| dress(&w, &to))
 }
 
+// ---- the map -------------------------------------------------------------------
+
+use kiln_engine::{map, report};
+#[tauri::command(async)]
+fn map_view(e: E, id: String) -> Res<Value> { map::view(&e, &id) }
+#[tauri::command(async)]
+fn map_ask(e: E, id: String) -> Res<()> { map::ask(&e, &id) }
+#[tauri::command(async)]
+fn map_tile(e: E, id: String, world: String, x: i32, z: i32, step: usize) -> Res<tauri::ipc::Response> { map::tile(&e, &id, &world, x, z, step).map(tauri::ipc::Response::new) }
+#[tauri::command(async)]
+fn map_far(e: E, id: String, world: String, x: i32, z: i32) -> Res<tauri::ipc::Response> { map::far(&e, &id, &world, x, z).map(tauri::ipc::Response::new) }
+#[tauri::command(async)]
+fn map_paint() -> tauri::ipc::Response { tauri::ipc::Response::new(kiln_engine::paint::packed()) }
+#[tauri::command(async)]
+fn map_patch(e: E, id: String, world: String, x: i32, z: i32) -> Res<tauri::ipc::Response> { map::patch(&e, &id, &world, x, z).map(tauri::ipc::Response::new) }
+#[tauri::command(async)]
+fn map_spot(e: E, id: String, world: String, x: i32, z: i32) -> Res<Value> { map::spot(&e, &id, &world, x, z) }
+#[tauri::command(async)]
+fn map_rest(e: E) { map::rest(&e) }
+/// The picture arrives as plain bytes, with the server's id in a header.
+#[tauri::command(async)]
+fn map_keep(app: AppHandle, e: E, request: tauri::ipc::Request) -> Res<String> {
+    let id = request.headers().get("server").and_then(|h| h.to_str().ok()).unwrap_or("").to_string();
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("That is not a picture.".into()) };
+    let f = map::keep_picture(&e, &id, png, &app.path().picture_dir().say("Could not find your Pictures folder")?)?;
+    Ok(f.to_string_lossy().into())
+}
+#[tauri::command(async)]
+fn report_make(e: E, id: Option<String>, faults: Vec<String>) -> Value { report::make(&e, id.as_deref(), &faults) }
+/// Opens the filled-in form in the browser. True when the details did not all fit.
+#[tauri::command(async)]
+fn report_open(what: String, about: String, details: String) -> Res<bool> {
+    let (url, cut) = report::address(&what, &about, &details);
+    std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &url]).spawn().say("Could not open your browser")?;
+    Ok(cut)
+}
+
 // ---- Windows notifications ------------------------------------------------------
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -419,7 +456,7 @@ fn quit(app: &AppHandle) {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
-        .invoke_handler(tauri::generate_handler![about, look, bell, bell_set, bell_test, clip_link, graph, bring_back, order_set, world_import, drop_look, feed, feed_clear, folk, drive, drive_start, drive_poll, drive_leave, drive_choose, drive_space, drive_all, drive_push, drive_stop, drive_drop, drive_restore, drive_revive, doctor_fix, doctor_undo, doctor_dismiss, kinds, servers, versions, pack_search, pack_versions, create, change, reinstall, delete, agree, start, stop, restart, kill, send, log, stats,
+        .invoke_handler(tauri::generate_handler![map_paint, map_view, map_ask, map_tile, map_far, map_patch, map_spot, map_rest, map_keep, report_make, report_open, about, look, bell, bell_set, bell_test, clip_link, graph, bring_back, order_set, world_import, drop_look, feed, feed_clear, folk, drive, drive_start, drive_poll, drive_leave, drive_choose, drive_space, drive_all, drive_push, drive_stop, drive_drop, drive_restore, drive_revive, doctor_fix, doctor_undo, doctor_dismiss, kinds, servers, versions, pack_search, pack_versions, create, change, reinstall, delete, agree, start, stop, restart, kill, send, log, stats,
             props, set_props, addon_search, addon_list, addon_files, addon_install, addon_toggle, addon_remove, backups, backup_now, backup_restore, backup_delete,
             files_list, file_read, file_write, file_make, file_rename, file_delete, file_import, file_extract, player_lists, tunnel_set, tunnel_renew, crossplay_set, discord_set, discord_test, update, update_check, update_get, update_choose, update_install, phone, phone_set, phone_renew, people, person_save, person_renew, person_remove, me_set, me_out, google_start, google_poll, pack_need, pack_save, join_look, join_setup, join_open, join_list, join_close,
             pick, cover_pick, cover, set_at_login, open_folder, open_link])
@@ -433,6 +470,14 @@ fn main() {
             #[cfg(debug_assertions)]
             if let Some(j) = std::env::var_os("KILN_TEST_JAVA") { Arc::get_mut(&mut e).unwrap().java_override = Some(j.into()) }
             app.manage(e.clone());
+            report::watch_panics(&e.store.home);
+            #[cfg(debug_assertions)]
+            let own = std::env::var_os("KILN_TEXTURES").map(PathBuf::from);
+            #[cfg(not(debug_assertions))]
+            let own: Option<PathBuf> = None;
+            kiln_engine::paint::read_from(own.or_else(|| kiln_engine::paint::find(&PathBuf::from(std::env::var_os("APPDATA")?))));
+            let e6 = e.clone();
+            thread::spawn(move || map::tidy(&e6));
             app.manage(Bells(Mutex::new(std::fs::read(e.store.home.join("bell.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())));
             e.phone_apply();
             let e4 = e.clone();

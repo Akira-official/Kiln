@@ -2,6 +2,11 @@
 
 ## 0.5.0
 
+- World map: every Java server's world from above, with players, last-seen places, spawn and your own marks. No plugin needed, and it works with the server off
+- 3D view: zoom into the map for real sunlight, shadows and water. Follow a player, fly around, change the time of day, show chunk borders and save pictures
+- Uses the block textures of the Minecraft already on your PC, or Kiln's own look when there is none
+- Report a problem: fills in the details, hides links, addresses, passwords, emails, chat and names, and sends nothing until you post it yourself
+- Fixed right-click menus that could close as soon as they opened
 - New look: light, dark, black and Match Windows themes, your own accent colour, and a see-through side on Windows 11
 - Every page redesigned to use the whole window: a home page with your main server, recent events, backups and this PC's memory
 - Smoother movement throughout, with text size, spacing and less-motion settings

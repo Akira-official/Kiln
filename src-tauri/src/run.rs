@@ -67,6 +67,7 @@ pub struct Engine {
     pub people: crate::people::People,
     pub feed: crate::feed::Feed,
     pub drive: crate::drive::Drive,
+    pub maps: crate::map::Maps,
     /// Deleted things that can still come back.
     pub binned: Mutex<HashMap<String, (PathBuf, u64)>>,
     /// Tests run a stand-in program instead of Java.
@@ -130,7 +131,7 @@ fn check_memory(mb: u32) -> Res<()> {
 
 impl Engine {
     pub fn new(home: PathBuf, sink: Box<dyn Fn(&str, Value) + Send + Sync>) -> Arc<Self> {
-        Arc::new(Engine { people: crate::people::People::open(&home), feed: crate::feed::Feed::open(&home), drive: crate::drive::Drive::open(&home), binned: Default::default(), store: Store { home }, live: Default::default(), busy: Default::default(), tunnels: Default::default(), crashes: Default::default(), seen: Default::default(), joined: Default::default(), closing: AtomicBool::new(false), sink, java_override: None })
+        Arc::new(Engine { people: crate::people::People::open(&home), feed: crate::feed::Feed::open(&home), drive: crate::drive::Drive::open(&home), maps: Default::default(), binned: Default::default(), store: Store { home }, live: Default::default(), busy: Default::default(), tunnels: Default::default(), crashes: Default::default(), seen: Default::default(), joined: Default::default(), closing: AtomicBool::new(false), sink, java_override: None })
     }
 
     pub fn emit(&self, name: &str, v: Value) { (self.sink)(name, v) }
@@ -413,6 +414,9 @@ impl Engine {
                 let mut lines = vec![first];
                 thread::sleep(Duration::from_millis(40));
                 lines.extend(rx.try_iter().take(400));
+                // The map asks where people are. That is between it and the server.
+                lines.retain(|l| !crate::map::heard(&me, &id, l));
+                if lines.is_empty() { continue }
                 let mut changed = false;
                 let was = live.players.lock().unwrap().clone();
                 for l in &lines { changed |= live.read(kind, l) }

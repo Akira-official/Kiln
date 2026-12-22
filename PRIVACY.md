@@ -35,6 +35,11 @@ Ask the host to remove you on Kiln's **Friends** page. That deletes your email a
 
 Hosts can clear their own details with **Sign out** on the same page.
 
+## World map and problem reports
+
+- **World map:** Kiln draws it on your PC from your world's files and keeps the drawings in its own folder. To show players on the map, it asks your server where they are while you look at it. If Minecraft: Java Edition is installed, Kiln reads block textures from it and changes nothing there. None of this goes online.
+- **Problem reports:** **Report a problem** makes a text on your PC and hides links, addresses, passwords, emails, chat and names it recognizes. Read it before you post it, because it can miss something. When you press **Open on GitHub**, your browser opens a filled-in form that carries this text, and it becomes public only when you submit it.
+
 ## What else goes online
 
 - Kiln contacts the makers of Minecraft server software, Modrinth, Java's publisher and GitHub to list and download what you ask for, and to look for updates.

@@ -1,5 +1,6 @@
 // Why a server crashed, and the button that fixes it.
 import { now, isUp } from "./app.js";
+import { reportProblem } from "./report.js";
 import { pickTab } from "./tabs.js";
 import { ask, busy, call, copy, fill, h, icon, oops, sheet, toast, when } from "./kit.js";
 
@@ -35,5 +36,5 @@ export function drawDoctor(el) {
   } }, f.label);
   const notAgreed = !s.agreed;
   fill(el, h("section", { className: "doc", "aria-label": "Crash doctor" }, h("div", { className: "row top" }, h("div", { className: "grow" }, h("h2", {}, r.title), h("p", { className: "soft" }, r.why, " ", nth(r.times)), r.tried && h("p", { className: "small", style: { color: "var(--warn)" } }, `You tried: ${r.tried}. It crashed again.`), !r.sure && h("p", { className: "small soft" }, "Kiln isn't certain about this one.")), close),
-    h("div", { className: "row" }, notAgreed ? h("p", { className: "soft" }, "Press Start to agree to the Minecraft EULA first.") : r.fixes.slice(0, 3).map((f, n) => go(f, n, n === 0)), h("span", { className: "grow" }), undo, h("button", { className: "btn bare", onclick: () => proof(r) }, "How Kiln knows"))));
+    h("div", { className: "row" }, notAgreed ? h("p", { className: "soft" }, "Press Start to agree to the Minecraft EULA first.") : r.fixes.slice(0, 3).map((f, n) => go(f, n, n === 0)), h("span", { className: "grow" }), undo, h("button", { className: "btn bare", onclick: () => reportProblem(s.id) }, "Report it"), h("button", { className: "btn bare", onclick: () => proof(r) }, "How Kiln knows"))));
 }
