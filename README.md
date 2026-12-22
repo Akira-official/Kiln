@@ -85,7 +85,7 @@ Free links change each time a server starts. With a domain on Cloudflare you can
 - Updates are checked against a key built into the app. One that isn't signed by the publisher is thrown away.
 - Webhooks and tunnel tokens are encrypted with your Windows account.
 - The phone link works like a password. **New link** locks out every old one. Phones can't touch files, settings or backups.
-- There is no account server. Your friends list is one file on your PC. If you use Google sign-in, Google tells your PC a friend's name and email address, and nobody else.
+- There is no account server ([privacy policy](PRIVACY.md)). Your friends list is one file on your PC. If you use Google sign-in, Google tells your PC a friend's name and email address, and nobody else.
 - A host can't send you programs. Your Kiln looks up every mod on Modrinth itself and downloads it from there.
 
 Found a security problem? See [SECURITY.md](SECURITY.md).
