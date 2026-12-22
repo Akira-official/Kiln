@@ -340,6 +340,8 @@ impl Engine {
         Ok(self.view(&s))
     }
 
+    pub fn is_busy(&self, id: &str) -> bool { self.busy.lock().unwrap().contains(id) }
+
     /// To the Recycle Bin, never gone for good. Backups are left alone.
     pub fn delete(&self, id: &str) -> Res<String> {
         let _b = self.begin(id)?;
@@ -348,6 +350,8 @@ impl Engine {
         let token = crate::bin::put(self, self.store.dir(id), "Could not move the server to the Recycle Bin")?;
         self.live.lock().unwrap().remove(id);
         crate::doctor::forget(self, id);
+        // Only drawings, made again when needed. A new server with this name must not show the old land.
+        crate::map::forget(self, id);
         self.people.forget_server(id);
         Ok(token)
     }

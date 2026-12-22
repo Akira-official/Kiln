@@ -137,6 +137,7 @@ fn people_show_up_where_they_are_and_reports_keep_secrets() {
     let p = &at()[0];
     assert!(p["name"] == "Steve" && p["world"] == OVER && p["at"][0] == 12.5 && p["at"][2] == -7.25, "{p}");
     assert!(!e.log("l-1").iter().any(|l| l.contains("entity data")), "the console stays quiet about it");
+    assert!(!e.log("l-1").iter().any(|l| l.contains("Saving the game")), "and about the save it asked for");
 
     let r = report::make(&e, Some("l-1"), &["oops at C:\\Users\\Somebody\\x".into()]);
     let d = r["details"].as_str().unwrap();
@@ -185,6 +186,26 @@ fn aged(age: u8) -> Vec<u8> {
     }
     o.extend([0, 0]); o
 }
+/// 26.4: names on their own, wrapped names beside blocks with properties, and small letters.
+fn newest(status: &str) -> Vec<u8> {
+    let at = |i: usize, s: usize| -> u64 { let (x, y) = (i & 15, s * 16 + (i >> 8)); match y { 0..=14 => 1, 15 if x >= 8 => 3, 15 => 2, _ => 0 } };
+    let mut o = vec![];
+    tag(&mut o, 10, ""); tag(&mut o, 8, "status"); text(&mut o, status); tag(&mut o, 9, "sections"); o.push(10); o.extend(3i32.to_be_bytes());
+    for s in 0..3usize {
+        tag(&mut o, 1, "Y"); o.push(s as u8); tag(&mut o, 10, "block_states"); tag(&mut o, 9, "palette");
+        if s == 2 { o.push(8); o.extend(1i32.to_be_bytes()); text(&mut o, "minecraft:air") } else {
+            if s == 0 { o.push(10); o.extend(4i32.to_be_bytes()); for n in ["air", "stone"] { tag(&mut o, 8, ""); text(&mut o, &format!("minecraft:{n}")); o.push(0) }
+                for (n, k, v) in [("grass_block", "snowy", "false"), ("water", "level", "0")] { tag(&mut o, 8, "id"); text(&mut o, &format!("minecraft:{n}")); tag(&mut o, 10, "properties"); tag(&mut o, 8, k); text(&mut o, v); o.extend([0, 0]) }
+            } else { o.push(8); o.extend(2i32.to_be_bytes()); for n in ["air", "stone"] { text(&mut o, &format!("minecraft:{n}")) } }
+            tag(&mut o, 12, "data"); o.extend(256i32.to_be_bytes());
+            let cells: Vec<u64> = (0..4096).map(|i| at(i, s)).collect();
+            for w in cells.chunks(16) { o.extend(w.iter().enumerate().fold(0u64, |a, (i, v)| a | v << (i * 4)).to_be_bytes()) }
+        }
+        o.push(0);
+        tag(&mut o, 10, "biomes"); tag(&mut o, 9, "palette"); o.push(8); o.extend(1i32.to_be_bytes()); text(&mut o, "minecraft:plains"); o.push(0); o.push(0);
+    }
+    o.push(0); o
+}
 /// One chunk in a region file, saved in one of Minecraft's four ways.
 fn saved(dir: &Path, raw: &[u8], how: u8) {
     use std::io::Write;
@@ -213,7 +234,7 @@ fn saved(dir: &Path, raw: &[u8], how: u8) {
 fn every_age_and_way_of_saving_looks_the_same() {
     let e = engine("ages");
     let mut first: Option<Vec<u8>> = None;
-    for (i, (raw, how)) in [(chunk(false), 3), (chunk(false), 2), (chunk(false), 1), (chunk(false), 4), (aged(12), 2), (aged(14), 2), (aged(16), 2), (aged(16), 4)].into_iter().enumerate() {
+    for (i, (raw, how)) in [(chunk(false), 3), (chunk(false), 2), (chunk(false), 1), (chunk(false), 4), (aged(12), 2), (aged(14), 2), (aged(16), 2), (aged(16), 4), (newest("minecraft:full"), 2), (newest("minecraft:initialize_light"), 2)].into_iter().enumerate() {
         let id = format!("age-{i}"); let d = add(&e, &id, 28710 + i as u16);
         saved(&d.join("world/region"), &raw, how);
         let t = map::tile(&e, &id, OVER, 0, 0, 1).unwrap();
@@ -222,6 +243,15 @@ fn every_age_and_way_of_saving_looks_the_same() {
         assert!(p.len() > 16, "case {i} has shapes");
         match &first { None => first = Some(t), Some(f) => assert!(*f == t, "case {i} looks like the first") }
     }
+    // Half made land has no trees or grass yet, so it waits. Drawn again once it is done, even within the same second.
+    let d = add(&e, "half-1", 28728); let one = || map::tile(&e, "half-1", OVER, 0, 0, 1).unwrap()[(5 * 512 + 5) * 4 + 3];
+    saved(&d.join("world/region"), &newest("minecraft:structure_starts"), 2); assert_eq!(one(), 0);
+    let f = d.join("world/region/r.0.0.mca"); let mut b = fs::read(&f).unwrap(); let n = b[3];
+    saved(&d.join("world/region"), &newest("minecraft:full"), 2); let done = fs::read(&f).unwrap(); let at = b.len() / 4096;
+    b.extend(&done[8192..]); b[..4].copy_from_slice(&((at as u32) << 8 | n.max(done[3]) as u32).to_be_bytes()); b.resize((at + n.max(done[3]) as usize) * 4096, 0); sleep(Duration::from_millis(20)); fs::write(&f, b).unwrap();
+    assert_eq!(one(), 255, "finished land shows up");
+    // A new server with an old one's name starts with an empty map.
+    e.delete("half-1").unwrap(); let d = add(&e, "half-1", 28728); saved(&d.join("world/region"), &newest("minecraft:noise_biomes"), 2); assert_eq!(one(), 0, "no land from the old world");
     // A damaged one of the newest kind stays empty.
     let d = add(&e, "bad-1", 28729); saved(&d.join("world/region"), b"LZ4Block\x25\xff\xff\xff\x7f\xff\xff\xff\x7f0000junk", 3);
     assert!(map::tile(&e, "bad-1", OVER, 0, 0, 1).map_or(true, |t| t.iter().all(|b| *b == 0)));

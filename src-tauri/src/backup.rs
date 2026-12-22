@@ -98,6 +98,7 @@ fn make(e: &Engine, id: &str, label: &str) -> Res<String> {
 /// Ask the server to write everything to disk and then leave the files alone.
 fn hold_saves(e: &Engine, id: &str) -> Res<()> {
     let live = e.live(id).ok_or("The server is off.")?;
+    crate::map::settle(e, id);
     e.send(id, "save-off")?;
     let before = live.saves.load(SeqCst);
     e.send(id, "save-all flush")?;

@@ -17,6 +17,8 @@ pub struct Maps {
     tops: Mutex<VecDeque<(PathBuf, u64, Arc<Top>)>>,
     /// Where people are right now, by server: name, then world and place.
     spots: Mutex<HashMap<String, (HashMap<String, Spot>, Instant)>>,
+    /// When the map last asked a server to save, and whether it has yet to answer.
+    saving: Mutex<HashMap<String, (Instant, bool)>>,
 }
 
 // ---- which worlds a server has ---------------------------------------------------
@@ -27,7 +29,8 @@ fn regions(dir: &Path) -> Vec<(i32, i32, u64)> {
         let n = f.file_name().into_string().ok()?;
         let mut p = n.strip_prefix("r.")?.strip_suffix(".mca")?.split('.');
         let (x, z) = (p.next()?.parse().ok()?, p.next()?.parse().ok()?);
-        let m = f.metadata().ok()?;
+        // Asked of the file itself: Windows keeps an old time in the folder's list while a server holds the file open.
+        let m = fs::metadata(f.path()).ok()?;
         // Minecraft's own edge is at 30 million blocks.
         if m.len() <= 8192 || p.next().is_some() || !(-60_000..60_000).contains(&x) || !(-60_000..60_000).contains(&z) { return None }
         Some((x, z, m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64))
@@ -95,9 +98,9 @@ fn players(e: &Engine, id: &str, dir: &Path, w: &Path) -> Vec<Value> {
         if out.iter().any(|p| p["name"] == **name) { continue }
         let Some(raw) = fs::read(&f).ok().and_then(|b| unpack(&b, 32 << 20)) else { continue };
         let Some(t) = Tag::read(&raw) else { continue };
-        let at: Vec<f64> = t.get("Pos").map(|p| p.list().iter().filter_map(Tag::float).collect()).unwrap_or_default();
+        let at: Vec<f64> = t.get("Pos").or(t.get("pos")).map(|p| p.list().iter().filter_map(Tag::float).collect()).unwrap_or_default();
         if at.len() != 3 || at.iter().any(|v| !v.is_finite()) { continue }
-        let world = match t.get("Dimension") { Some(Tag::Str(s)) => String::from_utf8_lossy(s).to_string(), Some(t) => match t.int() { Some(-1) => "minecraft:the_nether", Some(1) => "minecraft:the_end", _ => "minecraft:overworld" }.into(), None => "minecraft:overworld".into() };
+        let world = match t.get("Dimension").or(t.get("dimension")) { Some(Tag::Str(s)) => String::from_utf8_lossy(s).to_string(), Some(t) => match t.int() { Some(-1) => "minecraft:the_nether", Some(1) => "minecraft:the_end", _ => "minecraft:overworld" }.into(), None => "minecraft:overworld".into() };
         out.push(json!({ "name": name, "world": world, "at": at, "on": on(name), "live": false, "seen": when.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }));
     }
     out
@@ -105,13 +108,32 @@ fn players(e: &Engine, id: &str, dir: &Path, w: &Path) -> Vec<Value> {
 
 /// Ask the running server where everyone is. Its answers are kept out of the console.
 pub fn ask(e: &Engine, id: &str) -> Res<()> {
-    if e.phase(id) != crate::run::Phase::Running || online(e, id).is_empty() { return Ok(()) }
+    if e.phase(id) != crate::run::Phase::Running { return Ok(()) }
+    let nobody = online(e, id).is_empty();
+    // New land reaches the disk only every few minutes by itself. While somebody watches the map, once a minute is kinder.
+    if e.store.get(id)?.kind.can_hold_saves() {
+        let mut all = e.maps.saving.lock().unwrap();
+        let due = all.get(id).is_none_or(|s| !nobody && s.0.elapsed() > Duration::from_secs(60));
+        if due && !e.is_busy(id) { all.insert(id.into(), (Instant::now(), true)); drop(all); e.send(id, "save-all")?; }
+    }
+    if nobody { return Ok(()) }
     { let mut s = e.maps.spots.lock().unwrap(); let s = s.entry(id.into()).or_insert_with(|| (HashMap::new(), Instant::now())); s.1 = Instant::now(); }
     e.send(id, "execute as @a run data get entity @s Dimension")?;
     e.send(id, "execute as @a run data get entity @s Pos")
 }
+/// A backup waits here until a save the map asked for is done, so that it never mistakes that one for its own.
+pub fn settle(e: &Engine, id: &str) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end && e.maps.saving.lock().unwrap().get(id).is_some_and(|s| s.1) && e.phase(id).is_up() { std::thread::sleep(Duration::from_millis(30)) }
+    if let Some(s) = e.maps.saving.lock().unwrap().get_mut(id) { s.1 = false }
+}
 /// True for a line that answers `ask`.
 pub fn heard(e: &Engine, id: &str, line: &str) -> bool {
+    if let Some(s) = e.maps.saving.lock().unwrap().get_mut(id).filter(|s| s.1) {
+        if s.0.elapsed() > Duration::from_secs(60) { s.1 = false }
+        else if line.ends_with("Saved the game") { s.1 = false; return true }
+        else if line.contains("Saving the game (this may take a moment") { return true }
+    }
     let mut all = e.maps.spots.lock().unwrap();
     let Some((spots, asked)) = all.get_mut(id) else { return false };
     if asked.elapsed() > Duration::from_secs(12) { return false }
@@ -133,7 +155,7 @@ impl Top {
     fn new() -> Top { Top { stamps: vec![0; 1024], rgb: vec![0; EDGE * EDGE * 3], kind: vec![0; EDGE * EDGE], high: vec![NONE; EDGE * EDGE], deep: vec![0; EDGE * EDGE], tints: vec![0; 128 * 128 * 9] } }
     fn save(&self, f: &Path) -> Option<()> {
         let mut z = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::fast());
-        z.write_all(b"KM1").ok()?;
+        z.write_all(b"KM2").ok()?;
         for s in &self.stamps { z.write_all(&s.to_le_bytes()).ok()? }
         for p in [&self.rgb, &self.kind, &self.deep, &self.tints] { z.write_all(p).ok()? }
         z.write_all(&self.high.iter().flat_map(|h| h.to_le_bytes()).collect::<Vec<_>>()).ok()?;
@@ -144,7 +166,7 @@ impl Top {
         let mut b = vec![];
         flate2::read::ZlibDecoder::new(fs::File::open(f).ok()?).take(16 << 20).read_to_end(&mut b).ok()?;
         let mut t = Top::new();
-        if b.len() != 3 + 4096 + EDGE * EDGE * 7 + t.tints.len() || &b[..3] != b"KM1" { return None }
+        if b.len() != 3 + 4096 + EDGE * EDGE * 7 + t.tints.len() || &b[..3] != b"KM2" { return None }
         let mut r = &b[3..];
         for s in &mut t.stamps { let mut x = [0; 4]; r.read_exact(&mut x).ok()?; *s = u32::from_le_bytes(x) }
         for p in [&mut t.rgb, &mut t.kind, &mut t.deep, &mut t.tints] { r.read_exact(p).ok()? }
@@ -337,6 +359,13 @@ pub fn spot(e: &Engine, id: &str, key: &str, x: i32, z: i32) -> Res<Value> {
 /// Forget what is only needed while someone looks at a map.
 pub fn rest(e: &Engine) { e.maps.shelf.lock().unwrap().clear(); e.maps.tops.lock().unwrap().clear(); e.maps.spots.lock().unwrap().clear() }
 /// Kept pictures of servers that are gone.
+pub fn forget(e: &Engine, id: &str) {
+    if check_id(id).is_err() { return }
+    rest(e);
+    e.maps.saving.lock().unwrap().remove(id);
+    e.maps.spots.lock().unwrap().remove(id);
+    let _ = fs::remove_dir_all(e.store.home.join("maps").join(id));
+}
 pub fn tidy(e: &Engine) { for f in fs::read_dir(e.store.home.join("maps")).into_iter().flatten().flatten() { if e.store.get(&f.file_name().to_string_lossy()).is_err() && f.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|t| t.as_secs() > 86400) { let _ = fs::remove_dir_all(f.path()); } } }
 
 /// A picture of the map, saved where the owner will look for it.

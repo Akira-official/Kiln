@@ -2,6 +2,9 @@
 
 ## 0.5.1
 
+- Fixed the map staying blank for Minecraft 26.4 worlds, which are saved in a new way
+- New land shows up within about a minute while players explore with the map open, and a brand-new world says why it is mostly empty
+- A new server no longer shows land from a deleted one with the same name
 - The 3D map now follows Minecraft's own block recipes, so stairs, fences, doors, rails, crops, chests, beds, signs, banners and heads have their proper shape, picture and direction
 - Fences, torches and crops cast shadows, and far-away land matches the colours close up
 - Worlds from every age of Minecraft look the same on the map, including 1.12 and older and worlds saved in the LZ4 format

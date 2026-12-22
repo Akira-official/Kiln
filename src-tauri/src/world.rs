@@ -89,6 +89,12 @@ fn number(name: &str, props: Option<&Tag>) -> u16 {
     let pairs: Vec<(&str, &str)> = match props { Some(Tag::Map(m)) => m.iter().filter_map(|(k, v)| Some((std::str::from_utf8(k).ok()?, v.text()?))).filter(|(k, _)| !UNSEEN.contains(k)).collect(), _ => vec![] };
     numbered(name, &pairs)
 }
+/// One entry of a palette. Since 26.4 a plain block is only its name, sometimes wrapped, and the others have new keys.
+fn block(p: &Tag) -> u16 {
+    let bare = p.text().or_else(|| p.get("").and_then(Tag::text));
+    let name = bare.or_else(|| p.get("Name").or(p.get("id")).or(p.get("name")).and_then(Tag::text));
+    number(name.unwrap_or("minecraft:air"), p.get("Properties").or(p.get("properties")))
+}
 fn numbered(name: &str, pairs: &[(&str, &str)]) -> u16 {
     let mut key = name.to_string();
     for (k, v) in pairs { key.push('|'); key.push_str(k); key.push('='); key.push_str(v) }
@@ -120,7 +126,7 @@ impl Chunk {
         let root = Tag::read(raw)?;
         let l = root.get("Level").unwrap_or(&root);
         // Half made chunks have no ground yet.
-        if let Some(s) = l.get("Status").and_then(Tag::text) { if !["full", "fullchunk", "postprocessed", "heightmaps", "spawn", "light", "mobs_spawned", "finalized"].contains(&s.rsplit(':').next().unwrap_or(s)) { return None } }
+        if let Some(s) = l.get("status").or(l.get("Status")).and_then(Tag::text) { if !["full", "initialize_light", "fullchunk", "postprocessed", "heightmaps", "spawn", "light", "mobs_spawned", "finalized"].contains(&s.rsplit(':').next().unwrap_or(s)) { return None } }
         let mut sections = vec![];
         let mut high: Option<(i32, Vec<Arc<str>>)> = None;
         for s in l.get("sections").or(l.get("Sections"))?.list() {
@@ -129,7 +135,7 @@ impl Chunk {
             let y = y as i32;
             let (pal, data) = match s.get("block_states") { Some(b) => (b.get("palette"), b.get("data")), None => (s.get("Palette"), s.get("BlockStates")) };
             if let Some(pal) = pal {
-                let ids: Vec<u16> = pal.list().iter().map(|p| number(p.get("Name").and_then(Tag::text).unwrap_or("minecraft:air"), p.get("Properties"))).collect();
+                let ids: Vec<u16> = pal.list().iter().map(block).collect();
                 if ids.is_empty() { continue }
                 let cells = match data { Some(Tag::Longs(d)) if ids.len() > 1 => Cells::Many(spread(d, &ids)?), _ => Cells::One(ids[0]) };
                 sections.push(Section { y, cells });
@@ -143,7 +149,7 @@ impl Chunk {
                 sections.push(Section { y, cells: Cells::Many(c) });
             }
             if let Some(b) = s.get("biomes") {
-                let names: Vec<Arc<str>> = b.get("palette").map(|p| p.list().iter().map(|t| Arc::from(t.text().unwrap_or("plains"))).collect()).unwrap_or_default();
+                let names: Vec<Arc<str>> = b.get("palette").map(|p| p.list().iter().map(|t| Arc::from(t.text().or_else(|| t.get("").and_then(Tag::text)).unwrap_or("plains"))).collect()).unwrap_or_default();
                 // The one at sea level stands for the column: caves below have their own.
                 if !names.is_empty() && (high.is_none() || y <= 4) && high.as_ref().is_none_or(|h| y > h.0) {
                     let bits = (usize::BITS - (names.len() - 1).leading_zeros()) as usize;
@@ -186,8 +192,8 @@ impl Region {
         file.read_exact(&mut head).ok()?;
         Some(Region { file, head, dir: dir.into(), x, z })
     }
-    /// When a chunk was last saved, or 0 when it was never made.
-    pub fn stamp(&self, i: usize) -> u32 { let w = |o: usize| u32::from_be_bytes(self.head[o + i * 4..o + i * 4 + 4].try_into().unwrap()); if w(0) >> 8 < 2 || w(0) & 255 == 0 { 0 } else { w(4096).max(1) } }
+    /// Changes whenever a chunk is saved again, or 0 when it was never made. The time alone is in seconds, so its place in the file counts too.
+    pub fn stamp(&self, i: usize) -> u32 { let w = |o: usize| u32::from_be_bytes(self.head[o + i * 4..o + i * 4 + 4].try_into().unwrap()); if w(0) >> 8 < 2 || w(0) & 255 == 0 { 0 } else { (w(4096) ^ w(0).rotate_left(16)).max(1) } }
     pub fn chunk(&mut self, i: usize) -> Option<Chunk> {
         if self.stamp(i) == 0 { return None }
         let at = u32::from_be_bytes(self.head[i * 4..i * 4 + 4].try_into().unwrap());

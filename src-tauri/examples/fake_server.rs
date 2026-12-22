@@ -23,6 +23,7 @@ fn main() {
             "crash" => std::process::exit(3),
             "stop" => { say("Stopping the server"); return }
             "save-all flush" => say("Saved the game"),
+            "save-all" => { say("Saving the game (this may take a moment!)"); std::thread::sleep(std::time::Duration::from_millis(150)); say("Saved the game") }
             "save-off" => say("Automatic saving is now disabled"),
             "save-on" => say("Automatic saving is now enabled"),
             c if c.starts_with("test ") => say(&c[5..]),

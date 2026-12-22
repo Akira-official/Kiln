@@ -12,8 +12,8 @@ const clock = (v) => `${String(Math.floor(v)).padStart(2, "0")}:${String(Math.ro
 export function tabMap() {
   const id = now().id, on = () => S.page === "server" && S.open === id && S.tab === "map" && root.isConnected;
   const flat = h("canvas", { className: "flat", tabIndex: 0, "aria-label": "World map. Drag to move, scroll to zoom, arrow keys to move." }), deep = h("canvas", { className: "deep", hidden: true, tabIndex: 0, "aria-label": "World in 3D. Drag to move, right-drag to turn, scroll to zoom." });
-  const labels = h("div", { className: "labels" }), read = h("div", { className: "read", role: "status" }), top = h("div", { className: "mtop" }), list = h("aside", { className: "mlist" }), tools = h("div", { className: "mtools" }), sun = h("div", { className: "msun", hidden: true }), note = h("div", { className: "mnote", hidden: true });
-  const root = h("div", { className: "map" }, flat, deep, labels, top, list, tools, sun, read, note);
+  const labels = h("div", { className: "labels" }), read = h("div", { className: "read", role: "status" }), top = h("div", { className: "mtop" }), list = h("aside", { className: "mlist" }), tools = h("div", { className: "mtools" }), sun = h("div", { className: "msun", hidden: true }), note = h("div", { className: "mnote", hidden: true }), hint = h("div", { className: "mhint", role: "status", hidden: true });
+  const root = h("div", { className: "map" }, flat, deep, labels, top, list, tools, sun, read, hint, note);
   fill(ui.body, root); ui.body.className = "mapbody";
   const c = flat.getContext("2d", { alpha: false });
   let data = null, world = null, three = null, mode = "2d", swap = 0, W = 1, H = 1, D = 1, frame = 0, last = 0, busyTiles = 0, view = { x: 0, z: 0, s: 1 }, want = { ...view }, fling = null, marks = [], tint = {}, no3d = false, spotAt = 0;
@@ -59,13 +59,20 @@ export function tabMap() {
   }
   async function load(m) {
     m.busy = true; busyTiles++; const from = world;
-    try { const n = 512 / m.step, b = await invoke("map_tile", { world: from.key, x: m.x, z: m.z, step: m.step }), pic = await createImageBitmap(new ImageData(new Uint8ClampedArray(b), n, n)); if (from !== world && from.key !== world?.key) return pic.close(); m.pic?.close(); if (!m.pic) m.born = performance.now(); m.pic = pic; m.stale = false; }
+    try { const n = 512 / m.step, b = await invoke("map_tile", { world: from.key, x: m.x, z: m.z, step: m.step }), pic = await createImageBitmap(new ImageData(new Uint8ClampedArray(b), n, n)); if (from !== world && from.key !== world?.key) return pic.close(); { let n = 0; const q = new Uint8Array(b); for (let i = 3; i < q.length; i += 4) if (q[i]) n++; m.land = n * m.step * m.step; } m.pic?.close(); if (!m.pic) m.born = performance.now(); m.pic = pic; m.stale = false; }
     catch { m.bad++; } finally {
       m.busy = false; busyTiles--;
       // Keep what is near; let go of the rest.
       const max = { 1: 36, 4: 260, 16: 2400 }[m.step], same = [...tiles].filter(([, q]) => q.step === m.step && q.pic); if (same.length > max) for (const [k, q] of same.sort((a, b) => a[1].used - b[1].used).slice(0, same.length - max)) { q.pic.close(); tiles.delete(k); }
-      wake();
+      wake(); sparse();
     }
+  }
+  /** A new world is mostly unmade. Say so, or it looks broken. */
+  function sparse() {
+    const seen = new Map(); for (const m of tiles.values()) if (m.pic) seen.set(`${m.x},${m.z}`, m.land);
+    let n = 0; for (const v of seen.values()) n += v;
+    hint.hidden = mode === "3d" || !world || seen.size < regions.size || n > 200 * 256; if (hint.hidden) return;
+    const t = isUp(now()) ? "Minecraft has only made a small part of this world so far. The map fills in as players explore." : "Minecraft has only made a small part of this world so far. Start the server and explore to fill in the map."; if (hint.textContent !== t) hint.textContent = t;
   }
 
   // ---- people, the start point and pins ----
@@ -191,7 +198,7 @@ export function tabMap() {
 
   // ---- buttons ----
   const needle = h("i", { className: "needle" }), btn = (i, t, job, on) => h("button", { className: "btn sq", title: t, "aria-label": t, ...(on == null ? {} : { "aria-pressed": String(on) }), onclick: job }, icon(i));
-  function tool() {
+  function tool() { queueMicrotask(sparse);
     if (!world) return; const three2 = mode === "3d";
     const ways = data.worlds.map((w) => [w.key, w.name]);
     fill(top, ways.length > 1 && (ways.length < 5 ? segment(ways, world.key, (k) => pick(k), "World") : choose(ways, world.key, (k) => pick(k), { "aria-label": "World" })), !no3d && segment([["2d", "Map"], ["3d", "3D"]], mode, (m) => (m === "3d" ? dive() : surface(2)), "View"), h("i", { className: "spin" }));
