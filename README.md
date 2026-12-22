@@ -106,6 +106,10 @@ npx @tauri-apps/cli@2 build
 
 To work on the interface alone, run `node dev/serve.mjs` and open http://localhost:4173. It uses pretend servers. [CONTRIBUTING.md](CONTRIBUTING.md) explains the rest.
 
+## Project pages
+
+[Privacy policy](PRIVACY.md) · [Terms of use](TERMS.md) · [Security](SECURITY.md) · [Getting help](SUPPORT.md) · [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [What changed](CHANGELOG.md)
+
 ## Credits and licence
 
 Kiln is under the [Apache License 2.0](LICENSE). Its links follow [TunnelCraft](https://github.com/Akira-official/TunnelCraft)'s format. It is built with [Tauri](https://tauri.app), and downloads [Geyser](https://geysermc.org), [cloudflared](https://github.com/cloudflare/cloudflared), Java and server software from their own makers.
